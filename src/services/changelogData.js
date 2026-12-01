@@ -6,11 +6,54 @@
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '1.0.0-beta.13',
+    tag: 'v1.0.0-beta.13',
+    date: 'Aralık 2026',
+    dateEn: 'December 2026',
+    isCurrent: true,
+    title: 'Proton Pass İçe Aktarım, Proton Mail Autofill & İzin Sertleştirmesi',
+    titleEn: 'Proton Pass Import, Proton Mail Autofill & Permission Hardening',
+    summary: 'Proton Pass CSV/JSON (vaults) içe aktarım desteği, ch.protonmail.android ve Compose ekranları için geliştirilmiş otomatik doldurma, gereksiz Android izinlerinin manifestten temizlenmesi, TOTP SHA-256/512 desteği ve Ayarlar destek kartı sunulur.',
+    summaryEn: 'Adds Proton Pass CSV/JSON import support, ch.protonmail.android and Compose autofill matching, manifest permission stripping via tools:node="remove", TOTP SHA-256/512 support, and a quiet Support Fuin card in Settings.',
+    highlights: [
+      {
+        badge: 'crypto',
+        badgeText: 'PROTON PASS AKTARIMI',
+        badgeTextEn: 'PROTON PASS IMPORT',
+        icon: 'key',
+        title: 'Proton Pass CSV & JSON Tam İçe Aktarım',
+        titleEn: 'Full Proton Pass CSV & JSON Import',
+        desc: 'Proton Pass CSV dışa aktarımlarında username boşken email sütununun düşmesi sorunu giderildi; vault kategorileri, notlar, kartlar ve data.json formatı masaüstüyle birebir eşitlendi.',
+        descEn: 'Fixes missing email logins when Proton Pass CSV leaves username blank; maps vault categories, notes, cards, and data.json with full desktop importer parity.'
+      },
+      {
+        badge: 'mobile',
+        badgeText: 'AUTOFILL & İZİNLER',
+        badgeTextEn: 'AUTOFILL & PERMS',
+        icon: 'smartphone',
+        title: 'Proton Mail Eşleşmesi & Sıfır Fazla İzin Politikası',
+        titleEn: 'Proton Mail Matching & Minimal Permission Policy',
+        desc: 'ch.protonmail.android gibi .ch uzantılı resmi uygulamalar sertifika doğrulaması korunarak alan adına bağlandı; RECORD_AUDIO ve depolama gibi gereksiz izinler Android manifestinden kaldırıldı.',
+        descEn: 'Connects official .ch packages like ch.protonmail.android to proton.me while preserving APK cert checks, and strips unnecessary RECORD_AUDIO/storage permissions from AndroidManifest.'
+      },
+      {
+        badge: 'security',
+        badgeText: 'TOTP & DESTEK',
+        badgeTextEn: 'TOTP & SUPPORT',
+        icon: 'shield-check',
+        title: 'SHA-256/512 TOTP, Temiz Bağımlılıklar & Destek Kartı',
+        titleEn: 'SHA-256/512 TOTP, Clean Dependencies & Support Card',
+        desc: '2FA motoruna SHA-256/SHA-512 algoritma desteği eklendi, üretim bağımlılık açıkları sıfırlandı ve Ayarlar en altına sade bir Fuin\'i Destekle kartı eklendi.',
+        descEn: 'Adds SHA-256/SHA-512 algorithm resolution to the TOTP engine, clears all production npm audit advisories, and adds a quiet Support Fuin card at the bottom of Settings.'
+      }
+    ]
+  },
+  {
     version: '1.0.0-beta.12',
     tag: 'v1.0.0-beta.12',
     date: 'Kasım 2026',
     dateEn: 'November 2026',
-    isCurrent: true,
+    isCurrent: false,
     title: 'Native Android Pano Güvenliği & Arka Plan Otomatik Temizleme',
     titleEn: 'Native Android Clipboard Security & Background Auto-Clear',
     summary: 'Bitwarden / KeePassDX standardında Android EXTRA_IS_SENSITIVE maskelemesi, AlarmManager + BroadcastReceiver ile arka planda güvenilir clearPrimaryClip() temizliği, harici kopya koruması ve kurtarma anahtarı güvenli kopyalama sunar.',

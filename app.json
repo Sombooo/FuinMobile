@@ -3,7 +3,7 @@
     "name": "Fuin Mobile",
     "slug": "fuin",
     "scheme": "fuin",
-    "version": "1.0.0-beta.12",
+    "version": "1.0.0-beta.13",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -35,7 +35,7 @@
         "android.permission.READ_MEDIA_IMAGES"
       ],
       "package": "com.sombooosteam.fuin",
-      "versionCode": 12
+      "versionCode": 13
     },
     "web": {
       "favicon": "./assets/favicon.png"
