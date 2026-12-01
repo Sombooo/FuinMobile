@@ -517,7 +517,7 @@ object AutofillStructureParser {
 
         // Jetpack Compose / Flutter / WebView virtual text nodes
         if (node.autofillType == View.AUTOFILL_TYPE_TEXT &&
-            (node.isFocusable || node.isFocused || !node.autofillHints.isNullOrEmpty())
+            (node.isFocusable || node.isFocused || !node.autofillHints.isNullOrEmpty() || node.autofillValue != null)
         ) {
             return true
         }

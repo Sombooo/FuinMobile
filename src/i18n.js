@@ -153,7 +153,7 @@ const TRANSLATIONS = {
     ioItemsImportedCsvSuccess: ' adet öğe başarıyla içe aktarıldı ve eklendi.',
     toastEncBackupExported: 'Şifreli kasa yedeği (.fuin) kaydedildi.',
     toastEncBackupRestored: ' adet öğe şifreli yedekten geri yüklendi.',
-    ioInvalidJsonError: 'Geçersiz Fuin veya Bitwarden JSON dosyası.',
+    ioInvalidJsonError: 'Geçersiz Fuin, Bitwarden veya Proton Pass JSON dosyası.',
     ioInvalidFuinFile: 'Geçersiz veya bozuk .fuin şifreli yedek dosyası.',
     ioInvalidCsvEmpty: 'Geçersiz veya boş CSV',
     ioInvalidCsvColumns: 'Geçersiz CSV formatı. Name/Site ve Password sütunları bulunamadı.',
@@ -254,6 +254,8 @@ const TRANSLATIONS = {
     whatsNewLatestTag: 'Güncel',
     whatsNewOfflineFooter: 'Fuin — %100 Çevrimdışı & Güvenli',
     lockSessionBtn: 'Oturumu Kapat (Lock)',
+    supportFuinTitle: "Fuin'i Destekle",
+    supportFuinSub: 'Açık kaynak geliştirmeye bir kahve ile destek olun.',
 
     // Settings Groups & Master Password Parity
     settingsGroupVaultSecurity: 'KASA & GÜVENLİK',
@@ -617,7 +619,7 @@ const TRANSLATIONS = {
     ioItemsImportedCsvSuccess: ' items imported and added successfully.',
     toastEncBackupExported: 'Encrypted vault backup (.fuin) saved.',
     toastEncBackupRestored: ' items restored from encrypted backup.',
-    ioInvalidJsonError: 'Invalid Fuin or Bitwarden JSON file.',
+    ioInvalidJsonError: 'Invalid Fuin, Bitwarden, or Proton Pass JSON file.',
     ioInvalidFuinFile: 'Invalid or corrupted .fuin encrypted backup file.',
     ioInvalidCsvEmpty: 'Invalid or empty CSV',
     ioInvalidCsvColumns: 'Invalid CSV format. Name/Site and Password columns not found.',
@@ -718,6 +720,8 @@ const TRANSLATIONS = {
     whatsNewLatestTag: 'Latest',
     whatsNewOfflineFooter: 'Fuin — 100% Offline & Secure',
     lockSessionBtn: 'Log Out (Lock)',
+    supportFuinTitle: 'Support Fuin',
+    supportFuinSub: 'Support open-source development with a coffee.',
 
     // Settings Groups & Master Password Parity
     settingsGroupVaultSecurity: 'VAULT & SECURITY',

@@ -61,9 +61,12 @@ object AutofillDomainMatcher {
         "amplifyapp.com",
         "elasticbeanstalk.com",
         "s3.amazonaws.com",
+        "amazonaws.com",
+        "on.aws",
         "fastly.net",
         "b-cdn.net",
         "ngrok-free.app",
+        "ngrok-free.dev",
         "ngrok.io",
         "glitch.me",
         "myshopify.com",
@@ -76,6 +79,11 @@ object AutofillDomainMatcher {
         "azureedge.net",
         "trafficmanager.net",
         "blob.core.windows.net",
+        "core.windows.net",
+        "azurestaticapps.net",
+        "googleapis.com",
+        "cloudfunctions.net",
+        "r2.dev",
         "wordpress.com",
         "blogspot.com",
         "tumblr.com",
@@ -86,7 +94,16 @@ object AutofillDomainMatcher {
         "run.app",
         "hf.space",
         "trycloudflare.com",
-        "pythonanywhere.com"
+        "pythonanywhere.com",
+        "eu.org",
+        "uk.com",
+        "us.com",
+        "duckdns.org",
+        "ddns.net",
+        "csb.app",
+        "codesandbox.io",
+        "neocities.org",
+        "framer.app"
     )
 
     /**
@@ -126,8 +143,32 @@ object AutofillDomainMatcher {
 
     private val GENERIC_TLDS = setOf(
         "com", "net", "org", "io", "co", "app", "dev", "tv", "me", "ai", "info", "biz",
-        "tr", "uk", "de", "fr", "nl", "jp", "ru", "br", "in", "au", "ca", "us", "gov", "edu"
+        "tr", "uk", "de", "fr", "nl", "jp", "ru", "br", "in", "au", "ca", "us", "gov", "edu",
+        "ch", "eu", "se", "no", "fi", "pl", "es", "it", "at"
     )
+
+    /**
+     * Exact official Android package -> web domain aliases for trusted apps whose reverse-DNS
+     * owner segment differs from their primary web domain (e.g. ch.protonmail.android <-> proton.me).
+     * Never exempts apps from APK SHA-256 TOFU pinning or BiometricPrompt package disclosure.
+     */
+    private val KNOWN_NATIVE_APP_DOMAINS: Map<String, Set<String>> = mapOf(
+        "ch.protonmail.android" to setOf("proton.me", "protonmail.com", "protonmail.ch"),
+        "ch.protonvpn.android" to setOf("protonvpn.com", "proton.me"),
+        "proton.android.pass" to setOf("proton.me", "protonmail.com"),
+        "proton.android.authenticator" to setOf("proton.me", "protonmail.com"),
+        "me.proton.android.calendar" to setOf("proton.me", "protonmail.com"),
+        "me.proton.android.drive" to setOf("proton.me", "protonmail.com"),
+        "com.twitter.android" to setOf("x.com", "twitter.com"),
+        "com.zhiliaoapp.musically" to setOf("tiktok.com"),
+        "com.ss.android.ugc.trill" to setOf("tiktok.com"),
+        "com.valvesoftware.android.steam.community" to setOf("steampowered.com", "steamcommunity.com")
+    )
+
+    fun getKnownAppDomains(packageName: String?): Set<String> {
+        if (packageName.isNullOrBlank()) return emptySet()
+        return KNOWN_NATIVE_APP_DOMAINS[packageName.lowercase(Locale.ROOT).trim()] ?: emptySet()
+    }
 
     private fun stripIpv6Brackets(host: String): String {
         val h = host.lowercase(Locale.ROOT).trim().trimEnd('.')
@@ -458,8 +499,9 @@ object AutofillDomainMatcher {
             }
         }
 
-        // 2. Native Android app matching (explicit androidapp:// URI, user-pinned entry IDs, or exact reverse-domain owner)
+        // 2. Native Android app matching (explicit androidapp:// URI, user-pinned entry IDs, reverse-domain owner, or curated app domain alias)
         val pkgOwner = extractReverseDomainOwner(pkgLower)
+        val knownAppDomains = getKnownAppDomains(pkgLower)
         val results = mutableListOf<AutofillVaultEntry>()
 
         for (entry in entries) {
@@ -502,6 +544,23 @@ object AutofillDomainMatcher {
                 }
                 if (entryBrands.contains(pkgOwner)) {
                     results.add(entry)
+                    continue
+                }
+            }
+
+            // 2d. Curated official native package -> domain aliases (still gated by pinned APK cert above and Biometric/TOFU below)
+            if (knownAppDomains.isNotEmpty()) {
+                val normEntryDomain = normalizeDomain(entry.domain)
+                val matchedKnownDomain = knownAppDomains.any { knownDomain ->
+                    (normEntryDomain.isNotEmpty() && isDomainMatch(knownDomain, normEntryDomain)) ||
+                        entry.urls.any { rawU ->
+                            val normU = normalizeDomain(rawU)
+                            normU.isNotEmpty() && isDomainMatch(knownDomain, normU)
+                        }
+                }
+                if (matchedKnownDomain) {
+                    results.add(entry)
+                    continue
                 }
             }
         }

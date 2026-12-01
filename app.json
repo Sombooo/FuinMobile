@@ -27,8 +27,15 @@
         "android.permission.CAMERA",
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES"
+      ],
       "package": "com.sombooosteam.fuin",
-      "versionCode": 1
+      "versionCode": 12
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -38,7 +45,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Fuin Mobile to access your camera to scan Air-Gap Sync QR codes."
+          "cameraPermission": "Allow Fuin Mobile to access your camera to scan Air-Gap Sync QR codes.",
+          "recordAudioAndroid": false
         }
       ],
       [

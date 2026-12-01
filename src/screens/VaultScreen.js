@@ -1733,11 +1733,30 @@ export default function VaultScreen({
             <TouchableOpacity
               activeOpacity={0.7}
               delayPressIn={0}
-              style={[styles.settingsCard, { marginTop: 8, marginBottom: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }]}
+              style={[styles.settingsCard, { marginTop: 8, marginBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }]}
               onPress={onLogout}
             >
               <Feather name="log-out" size={15} color={theme.red} />
               <CustomText style={{ color: theme.red, fontSize: 14, fontWeight: '600' }}>{t('lockSessionBtn')}</CustomText>
+            </TouchableOpacity>
+
+            {/* Support Fuin (Buy Me a Coffee) */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              delayPressIn={0}
+              style={[styles.settingsCard, styles.settingsGroupCard, { marginBottom: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+              onPress={() => handleOpenUrl('https://fuindev.lemonsqueezy.com/checkout/buy/c898c753-098b-4c0b-a721-77332db06bdc')}
+            >
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Feather name="heart" size={14} color={theme.accent} />
+                  <CustomText style={{ color: theme.text, fontSize: 13, fontWeight: 'bold' }}>{t('supportFuinTitle')}</CustomText>
+                </View>
+                <CustomText style={{ color: theme.muted, fontSize: 11, marginTop: 4, lineHeight: 16 }}>
+                  {t('supportFuinSub')}
+                </CustomText>
+              </View>
+              <Feather name="external-link" size={16} color={theme.muted} />
             </TouchableOpacity>
           </ScrollView>
         )}

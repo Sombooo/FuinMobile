@@ -27,12 +27,13 @@ const MULTI_TENANT_SUFFIXES = new Set([
   'cloudfront.net', 'run.app', 'replit.app', 'hf.space',
   'webflow.io', 'notion.site', 'itch.io',
   'trycloudflare.com', 'pythonanywhere.com',
-  '000webhostapp.com', 'amplifyapp.com', 'azureedge.net', 'b-cdn.net',
-  'blob.core.windows.net', 'deno.dev', 'elasticbeanstalk.com', 'fastly.net',
-  'ghost.io', 'glitch.me', 'myshopify.com', 'ngrok-free.app',
-  'ngrok.io', 'pantheonsite.io', 'pipedream.net', 'render.com',
-  's3.amazonaws.com', 'substack.com', 'surge.sh', 'trafficmanager.net',
-  'up.railway.app', 'wixsite.com',
+  '000webhostapp.com', 'amplifyapp.com', 'amazonaws.com', 'azureedge.net', 'azurestaticapps.net',
+  'b-cdn.net', 'blob.core.windows.net', 'cloudfunctions.net', 'codesandbox.io', 'core.windows.net',
+  'csb.app', 'ddns.net', 'deno.dev', 'duckdns.org', 'elasticbeanstalk.com', 'eu.org',
+  'fastly.net', 'framer.app', 'ghost.io', 'glitch.me', 'googleapis.com', 'myshopify.com',
+  'neocities.org', 'ngrok-free.app', 'ngrok-free.dev', 'ngrok.io', 'on.aws', 'pantheonsite.io',
+  'pipedream.net', 'r2.dev', 'render.com', 's3.amazonaws.com', 'substack.com', 'surge.sh',
+  'trafficmanager.net', 'uk.com', 'up.railway.app', 'us.com', 'wixsite.com',
 ]);
 
 function isIpLiteral(host) {

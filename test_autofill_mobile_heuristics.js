@@ -463,6 +463,63 @@ check('15. MOB-NV-02: MainActivity.kt and withAndroidAutofill.js enforce synchro
   );
 });
 
+// 16. Proton Mail / Curated Native App Aliases, Compose Input Value Guard & Proton Pass Importer Parity
+check('16. Known native app domain aliases (ch.protonmail.android), Compose autofillValue guard, and Proton Pass importers', () => {
+  const matcherSrc = fs.readFileSync(path.join(ROOT, 'plugins/android/java/AutofillDomainMatcher.kt'), 'utf8');
+  const parserSrc = fs.readFileSync(path.join(ROOT, 'plugins/android/java/AutofillStructureParser.kt'), 'utf8');
+
+  assert.ok(matcherSrc.includes('"ch"') && matcherSrc.includes('KNOWN_NATIVE_APP_DOMAINS'), 'Must support .ch ccTLD and curated native app domain map');
+  assert.ok(
+    matcherSrc.includes('"ch.protonmail.android" to setOf("proton.me", "protonmail.com", "protonmail.ch")'),
+    'ch.protonmail.android must map to proton.me / protonmail.com / protonmail.ch'
+  );
+  assert.ok(matcherSrc.includes('"proton.android.pass"'), 'Must include proton.android.pass');
+
+  // Verify KNOWN_NATIVE_APP_DOMAINS lookup runs strictly AFTER APK cert pinning check
+  const findMatchesBlock = matcherSrc.slice(matcherSrc.indexOf('fun findMatches('));
+  const pinCheckIdx = findMatchesBlock.indexOf('if (pinned != null && pinned.certSha256.isNotEmpty())');
+  const knownDomainIdx = findMatchesBlock.indexOf('if (knownAppDomains.isNotEmpty())');
+  assert.ok(pinCheckIdx > 0 && knownDomainIdx > pinCheckIdx, 'Known native app matching must remain gated by pinned APK cert verification');
+  assert.ok(!matcherSrc.includes('entry.title'), 'Must NEVER match native apps by unverified entry.title');
+
+  // Compose virtual node autofillValue guard while keeping virtual host container exclusions
+  assert.ok(parserSrc.includes('node.autofillValue != null'), 'Virtual leaf text nodes with autofillValue must be recognized');
+  assert.ok(parserSrc.includes('className.contains("composeview")'), 'ComposeView host container must remain excluded');
+
+  // Mobile Proton Pass CSV & JSON importer verification
+  const MobileImporters = require('./src/services/importers');
+  const protonCsv = 'type,name,url,email,username,password,note,totp,createTime,modifyTime,vault\r\n' +
+    'login,Proton,https://account.proton.me,ali@proton.me,,Secret!9,Note,,1719737504,1719737504,Personal';
+  assert.strictEqual(MobileImporters.detectFormat(protonCsv), 'proton');
+  const csvRes = MobileImporters.importCSV(protonCsv);
+  assert.strictEqual(csvRes.entries.length, 1);
+  assert.strictEqual(csvRes.entries[0].username, 'ali@proton.me');
+  assert.strictEqual(csvRes.entries[0].category, 'Personal');
+
+  const protonJson = JSON.stringify({
+    version: '1.40.2',
+    userId: 'u1',
+    vaults: {
+      v1: {
+        name: 'Main',
+        items: [{
+          state: 1,
+          data: {
+            type: 'login',
+            metadata: { name: 'Proton', note: '' },
+            content: { itemEmail: 'ali@proton.me', itemUsername: '', password: 'Secret!9', urls: ['https://proton.me'] }
+          }
+        }]
+      }
+    }
+  });
+  assert.strictEqual(MobileImporters.detectFormat(protonJson), 'proton');
+  const jsonRes = MobileImporters.importJSON(protonJson);
+  assert.strictEqual(jsonRes.entries.length, 1);
+  assert.strictEqual(jsonRes.entries[0].username, 'ali@proton.me');
+  assert.strictEqual(jsonRes.entries[0].category, 'Main');
+});
+
 console.log('\n═══════════════════════════════════════════════════════════════════');
 console.log(`TOTAL PASSES: ${passed}`);
 console.log(`TOTAL FAILURES: ${failed}`);

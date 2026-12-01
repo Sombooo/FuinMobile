@@ -303,6 +303,28 @@ const withAndroidAutofill = (config) => {
       }
     }
 
+    // Strip unnecessary sensitive permissions injected by Expo/RN dependencies via tools:node="remove"
+    manifestRoot.$ = manifestRoot.$ || {};
+    manifestRoot.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+    const BLOCKED_PERMISSIONS = [
+      'android.permission.RECORD_AUDIO',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.READ_MEDIA_IMAGES',
+    ];
+    manifestRoot['uses-permission'] = manifestRoot['uses-permission'].filter(
+      (p) => !p?.$?.['android:name'] || !BLOCKED_PERMISSIONS.includes(p.$['android:name'])
+    );
+    for (const permName of BLOCKED_PERMISSIONS) {
+      manifestRoot['uses-permission'].push({
+        $: {
+          'android:name': permName,
+          'tools:node': 'remove',
+        },
+      });
+    }
+
     return config;
   });
 };
