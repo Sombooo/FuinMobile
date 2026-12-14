@@ -49,5 +49,7 @@ app.*.map.json
 
 # Android release signing keys & properties (never commit secrets)
 key.properties
+android/key.properties
 *.jks
 *.keystore
+/dist/
