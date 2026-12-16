@@ -57,59 +57,72 @@ Future<bool> showFuinConfirmDialog({
                     ),
                   ),
                   const SizedBox(height: 20),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(44),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              alignment: Alignment.center,
+                              foregroundColor: colors.text,
+                              backgroundColor: colors.card,
+                              side: BorderSide(color: colors.border),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(6),
+                              ),
                             ),
-                            alignment: Alignment.center,
-                            foregroundColor: colors.text,
-                            backgroundColor: colors.card,
-                            side: BorderSide(color: colors.border),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
+                            onPressed: () => Navigator.of(dialogCtx).pop(false),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.center,
+                              child: Text(
+                                cancelLabel,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
                             ),
-                          ),
-                          onPressed: () => Navigator.of(dialogCtx).pop(false),
-                          child: Text(
-                            cancelLabel,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(44),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 3,
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              alignment: Alignment.center,
+                              backgroundColor: accent,
+                              foregroundColor: colors.bg,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(6),
+                              ),
                             ),
-                            alignment: Alignment.center,
-                            backgroundColor: accent,
-                            foregroundColor: colors.bg,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
+                            onPressed: () => Navigator.of(dialogCtx).pop(true),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.center,
+                              child: Text(
+                                confirmLabel,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
                             ),
-                          ),
-                          onPressed: () => Navigator.of(dialogCtx).pop(true),
-                          child: Text(
-                            confirmLabel,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),

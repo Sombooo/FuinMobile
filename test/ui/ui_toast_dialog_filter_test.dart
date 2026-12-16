@@ -70,6 +70,8 @@ void main() {
         for (final pair in <(String, String)>[
           ('İptal', 'Yeni Anahtar Oluştur'),
           ('Cancel', 'Generate New Key'),
+          ('İptal', 'İzin Ayarını Aç'),
+          ('Cancel', 'Open Permission Settings'),
         ]) {
           final cancelLabel = pair.$1;
           final confirmLabel = pair.$2;
@@ -99,7 +101,13 @@ void main() {
           final confirmText = tester.widget<Text>(find.text(confirmLabel));
           final cancelText = tester.widget<Text>(find.text(cancelLabel));
           expect(confirmText.textAlign, TextAlign.center);
+          expect(confirmText.maxLines, 1);
           expect(cancelText.textAlign, TextAlign.center);
+          expect(cancelText.maxLines, 1);
+          expect(
+            tester.getSize(find.byType(OutlinedButton)).height,
+            tester.getSize(find.byType(FilledButton)).height,
+          );
 
           await tester.tap(find.text(cancelLabel));
           await tester.pumpAndSettle();
