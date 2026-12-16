@@ -30,5 +30,12 @@ jobs:
       - name: Static Analysis (flutter analyze)
         run: flutter analyze
 
+      - name: Build Host Argon2 FFI Library (Linux)
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y clang
+          fi
+          bash tool/build_host_argon2.sh
+
       - name: Run All Domain Test Suites
         run: flutter test
