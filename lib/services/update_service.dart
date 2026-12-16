@@ -47,7 +47,7 @@ class FuinUpdateService {
       'https://api.github.com/repos/Sombooo/FuinMobile/releases';
   static const String trustedRepoPathPrefix =
       '/Sombooo/FuinMobile/releases/download/';
-  static const String fallbackAppVersion = '1.0.0-beta.15';
+  static const String fallbackAppVersion = '1.0.0-beta.16';
 
   static String normalizeVersion(String? v) {
     return (v ?? '').trim().replaceFirst(RegExp(r'^v', caseSensitive: false), '');

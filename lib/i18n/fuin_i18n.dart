@@ -684,6 +684,14 @@ class FuinStrings {
   };
 }
 
+/// Locale-aware uppercase conversion so Turkish `'i'` becomes `'İ'` and `'ı'` becomes `'I'`.
+String fuinUpperCase(String input, FuinLang lang) {
+  if (lang == FuinLang.tr) {
+    return input.replaceAll('i', 'İ').replaceAll('ı', 'I').toUpperCase();
+  }
+  return input.toUpperCase();
+}
+
 class FuinI18nController extends ChangeNotifier {
   FuinI18nController({FuinLang initialLang = FuinLang.tr}) : _lang = initialLang;
 
@@ -700,6 +708,11 @@ class FuinI18nController extends ChangeNotifier {
   void toggleLang() {
     setLang(_lang == FuinLang.tr ? FuinLang.en : FuinLang.tr);
   }
+
+  String upper(String key, [Map<String, String>? params]) =>
+      fuinUpperCase(t(key, params), _lang);
+
+  String toUpper(String raw) => fuinUpperCase(raw, _lang);
 
   String t(String key, [Map<String, String>? params]) {
     final dict = _lang == FuinLang.en ? FuinStrings.en : FuinStrings.tr;

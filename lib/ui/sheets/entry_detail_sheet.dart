@@ -226,6 +226,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
                 children: <Widget>[
                   _DetailRow(
                     label: t('fieldNotes'),
+                    lang: widget.i18n.lang,
                     value: entry.notes,
                     onCopy: () => _copyPlain(entry.notes, t('fieldNotes')),
                     t: t,
@@ -374,8 +375,8 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
     } else {
       final s = entry.site.trim();
       final label = s.length >= 2
-          ? s.substring(0, 2).toUpperCase()
-          : (s.isEmpty ? '?' : s.toUpperCase());
+          ? widget.i18n.toUpper(s.substring(0, 2))
+          : (s.isEmpty ? '?' : widget.i18n.toUpper(s));
       child = Text(
         label,
         style: FuinTypography.mono(
@@ -473,12 +474,14 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (entry.username.isNotEmpty)
             _DetailRow(
               label: t('fieldUser'),
+              lang: widget.i18n.lang,
               value: entry.username,
               onCopy: () => _copyPlain(entry.username, t('fieldUser')),
               t: t,
             ),
           _DetailRow(
             label: t('fieldPassword'),
+            lang: widget.i18n.lang,
             valueWidget: pwShown
                 ? SyntaxPasswordText(value: pwPlain, fontSize: 14, selectable: true)
                 : Text(
@@ -496,6 +499,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (entry.hasWebUrl)
             _DetailRow(
               label: t('fieldUrl'),
+              lang: widget.i18n.lang,
               value: entry.url,
               onCopy: () => _copyPlain(entry.url, t('fieldUrl')),
               t: t,
@@ -593,6 +597,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (entry.cardholderName.isNotEmpty)
             _DetailRow(
               label: t('fieldCardholder'),
+              lang: widget.i18n.lang,
               value: entry.cardholderName,
               onCopy: () =>
                   _copyPlain(entry.cardholderName, t('fieldCardholder')),
@@ -600,6 +605,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
             ),
           _DetailRow(
             label: t('fieldCardNumber'),
+            lang: widget.i18n.lang,
             value: numShown ? (_decryptedCache['cardNum'] ?? masked) : masked,
             monospace: true,
             isRevealed: numShown,
@@ -614,6 +620,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (entry.cardExpiry.isNotEmpty)
             _DetailRow(
               label: t('fieldCardExpiry'),
+              lang: widget.i18n.lang,
               value: entry.cardExpiry,
               monospace: true,
               onCopy: () => _copyPlain(entry.cardExpiry, t('fieldCardExpiry')),
@@ -622,6 +629,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (entry.cardCvv != '')
             _DetailRow(
               label: t('fieldCardCvv'),
+              lang: widget.i18n.lang,
               value: cvvShown ? (_decryptedCache['cvv'] ?? '•••') : '•••',
               monospace: true,
               isRevealed: cvvShown,
@@ -636,6 +644,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (entry.cardPin != '')
             _DetailRow(
               label: t('fieldCardPin'),
+              lang: widget.i18n.lang,
               value: pinShown ? (_decryptedCache['pin'] ?? '••••') : '••••',
               monospace: true,
               isRevealed: pinShown,
@@ -659,6 +668,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
         children: <Widget>[
           _DetailRow(
             label: t('typeNote'),
+            lang: widget.i18n.lang,
             value: shown
                 ? (_decryptedCache['note'] ?? '—')
                 : '••••••••••••••••••••••••••••',
@@ -681,6 +691,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (widget.entry.sshFingerprint.isNotEmpty)
             _DetailRow(
               label: t('fieldSshFingerprint'),
+              lang: widget.i18n.lang,
               value: widget.entry.sshFingerprint,
               monospace: true,
               onCopy: () => _copyPlain(
@@ -692,6 +703,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
           if (widget.entry.sshPublicKey.isNotEmpty)
             _DetailRow(
               label: t('fieldSshPublic'),
+              lang: widget.i18n.lang,
               value: widget.entry.sshPublicKey,
               monospace: true,
               onCopy: () =>
@@ -700,6 +712,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
             ),
           _DetailRow(
             label: t('fieldSshPrivate'),
+            lang: widget.i18n.lang,
             value: privShown
                 ? (_decryptedCache['sshPriv'] ?? '—')
                 : '••••••••••••••••••••••••',
@@ -725,17 +738,20 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
         children: <Widget>[
           _DetailRow(
             label: t('passkeyRpIdLabel'),
+            lang: widget.i18n.lang,
             value: entry.passkeyRpId.isNotEmpty ? entry.passkeyRpId : entry.site,
             t: t,
           ),
           if (entry.passkeyUserName.isNotEmpty)
             _DetailRow(
               label: t('fieldUser'),
+              lang: widget.i18n.lang,
               value: entry.passkeyUserName,
               t: t,
             ),
           _DetailRow(
             label: t('passkeySignCountLabel'),
+            lang: widget.i18n.lang,
             value: '${entry.passkeySignCount}',
             monospace: true,
             t: t,
@@ -756,6 +772,7 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
 
     return _DetailRow(
       label: field.label,
+      lang: widget.i18n.lang,
       value: field.hidden
           ? (shown ? (_decryptedCache[key] ?? '••••') : '••••••••')
           : (plainStatic ?? ''),
@@ -802,6 +819,7 @@ class _DetailBox extends StatelessWidget {
 class _DetailRow extends StatelessWidget {
   const _DetailRow({
     required this.label,
+    required this.lang,
     required this.t,
     this.value = '',
     this.valueWidget,
@@ -812,6 +830,7 @@ class _DetailRow extends StatelessWidget {
   });
 
   final String label;
+  final FuinLang lang;
   final String Function(String) t;
   final String value;
   final Widget? valueWidget;
@@ -833,7 +852,7 @@ class _DetailRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  label.toUpperCase(),
+                  fuinUpperCase(label, lang),
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w600,

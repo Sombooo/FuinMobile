@@ -316,7 +316,7 @@ class _LockScreenState extends State<LockScreen> {
                           ),
                           const SizedBox(height: 20),
                           Text(
-                            t('lockMasterPwLabel').toUpperCase(),
+                            widget.i18n.upper('lockMasterPwLabel'),
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -395,7 +395,7 @@ class _LockScreenState extends State<LockScreen> {
                             ),
                             const SizedBox(height: 14),
                             Text(
-                              t('lockConfirmPwLabel').toUpperCase(),
+                              widget.i18n.upper('lockConfirmPwLabel'),
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,

@@ -63,6 +63,11 @@ Future<bool> showFuinConfirmDialog({
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size.fromHeight(44),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            alignment: Alignment.center,
                             foregroundColor: colors.text,
                             backgroundColor: colors.card,
                             side: BorderSide(color: colors.border),
@@ -71,7 +76,12 @@ Future<bool> showFuinConfirmDialog({
                             ),
                           ),
                           onPressed: () => Navigator.of(dialogCtx).pop(false),
-                          child: Text(cancelLabel),
+                          child: Text(
+                            cancelLabel,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -79,6 +89,11 @@ Future<bool> showFuinConfirmDialog({
                         child: FilledButton(
                           style: FilledButton.styleFrom(
                             minimumSize: const Size.fromHeight(44),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            alignment: Alignment.center,
                             backgroundColor: accent,
                             foregroundColor: colors.bg,
                             shape: RoundedRectangleBorder(
@@ -86,7 +101,12 @@ Future<bool> showFuinConfirmDialog({
                             ),
                           ),
                           onPressed: () => Navigator.of(dialogCtx).pop(true),
-                          child: Text(confirmLabel),
+                          child: Text(
+                            confirmLabel,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ],
@@ -176,6 +196,11 @@ Future<void> showFuinRecoveryKeyDialog({
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        alignment: Alignment.center,
                         foregroundColor: colors.text,
                         backgroundColor: Colors.transparent,
                         side: BorderSide(color: colors.border),
@@ -184,7 +209,12 @@ Future<void> showFuinRecoveryKeyDialog({
                         ),
                       ),
                       onPressed: () => Navigator.of(dialogCtx).pop(),
-                      child: Text(i18n.t('btnCloseUpper')),
+                      child: Text(
+                        i18n.t('btnCloseUpper'),
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -192,6 +222,11 @@ Future<void> showFuinRecoveryKeyDialog({
                     child: FilledButton(
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        alignment: Alignment.center,
                         backgroundColor: colors.accent,
                         foregroundColor: colors.bg,
                         shape: RoundedRectangleBorder(
@@ -207,7 +242,12 @@ Future<void> showFuinRecoveryKeyDialog({
                           );
                         }
                       },
-                      child: Text(i18n.t('btnCopyUpper')),
+                      child: Text(
+                        i18n.t('btnCopyUpper'),
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ],
@@ -330,6 +370,11 @@ Future<bool> showFuinRepromptDialog({
                           child: OutlinedButton(
                             style: OutlinedButton.styleFrom(
                               minimumSize: const Size.fromHeight(44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              alignment: Alignment.center,
                               foregroundColor: colors.text,
                               backgroundColor: colors.card,
                               side: BorderSide(color: colors.border),
@@ -338,7 +383,12 @@ Future<bool> showFuinRepromptDialog({
                               ),
                             ),
                             onPressed: () => Navigator.of(dialogCtx).pop(false),
-                            child: Text(i18n.t('btnCancel')),
+                            child: Text(
+                              i18n.t('btnCancel'),
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -346,6 +396,11 @@ Future<bool> showFuinRepromptDialog({
                           child: FilledButton(
                             style: FilledButton.styleFrom(
                               minimumSize: const Size.fromHeight(44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              alignment: Alignment.center,
                               backgroundColor: colors.accent,
                               foregroundColor: colors.bg,
                               shape: RoundedRectangleBorder(
@@ -353,7 +408,12 @@ Future<bool> showFuinRepromptDialog({
                               ),
                             ),
                             onPressed: submit,
-                            child: Text(i18n.t('btnOk')),
+                            child: Text(
+                              i18n.t('btnOk'),
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ],
@@ -508,6 +568,11 @@ Future<bool> showFuinWipeVaultDialog({
                               child: OutlinedButton(
                                 style: OutlinedButton.styleFrom(
                                   minimumSize: const Size.fromHeight(44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  alignment: Alignment.center,
                                   foregroundColor: colors.text,
                                   backgroundColor: colors.card,
                                   side: BorderSide(color: colors.border),
@@ -517,7 +582,12 @@ Future<bool> showFuinWipeVaultDialog({
                                 ),
                                 onPressed: () =>
                                     Navigator.of(dialogCtx).pop(false),
-                                child: Text(i18n.t('btnCancel')),
+                                child: Text(
+                                  i18n.t('btnCancel'),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -526,6 +596,11 @@ Future<bool> showFuinWipeVaultDialog({
                                 key: const Key('wipe_vault_confirm_submit'),
                                 style: FilledButton.styleFrom(
                                   minimumSize: const Size.fromHeight(44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  alignment: Alignment.center,
                                   backgroundColor: colors.red,
                                   foregroundColor: colors.bg,
                                   shape: RoundedRectangleBorder(
@@ -533,7 +608,12 @@ Future<bool> showFuinWipeVaultDialog({
                                   ),
                                 ),
                                 onPressed: submit,
-                                child: Text(i18n.t('btnDelete')),
+                                child: Text(
+                                  i18n.t('btnDelete'),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ),
                           ],

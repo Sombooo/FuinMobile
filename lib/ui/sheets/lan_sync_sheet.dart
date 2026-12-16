@@ -218,7 +218,7 @@ class _LanSyncPanelState extends State<LanSyncPanel> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                t('lanPairedDeviceLabel').toUpperCase(),
+                                widget.i18n.upper('lanPairedDeviceLabel'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,

@@ -119,7 +119,7 @@ class VaultEntryCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      catLabel.toUpperCase(),
+                      i18n.toUpper(catLabel),
                       style: FuinTypography.mono(
                         fontSize: 10,
                         fontWeight: FontWeight.w500,
@@ -207,8 +207,8 @@ class VaultEntryCard extends StatelessWidget {
     } else {
       final letters = entry.site.trim();
       final monogram = letters.length >= 2
-          ? letters.substring(0, 2).toUpperCase()
-          : (letters.isEmpty ? '?' : letters.toUpperCase());
+          ? i18n.toUpper(letters.substring(0, 2))
+          : (letters.isEmpty ? '?' : i18n.toUpper(letters));
       icon = Text(
         monogram,
         style: FuinTypography.mono(

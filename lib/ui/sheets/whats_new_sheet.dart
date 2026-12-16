@@ -20,6 +20,22 @@ class _ChangelogRelease {
 
 const List<_ChangelogRelease> _fuinReleases = <_ChangelogRelease>[
   _ChangelogRelease(
+    version: '1.0.0-beta.16',
+    date: '2026-12',
+    itemsTr: <String>[
+      'Uygulama içi güncelleme denetiminde sonuç bildirimlerinin (FuinToastHost) görünmemesi sorunu giderildi.',
+      'Kurtarma anahtarı onay düğmesi ortalama ve uzun kategori adlarında üst filtre çubuğu taşması düzeltildi.',
+      'Türkçe arayüz başlıklarında görülen İ/I büyük harf yerelleştirme tutarsızlıkları giderildi.',
+      'Domain bazlı test mimarisi, düz HTTP / allowBackup / FLAG_SECURE güvenlik kapısı ve iki kademeli CI eklendi.',
+    ],
+    itemsEn: <String>[
+      'Fixed missing in-app update check status toast notifications via FuinToastHost.',
+      'Fixed recovery key confirm button centering and top filter bar overflow with long category names.',
+      'Fixed Turkish locale İ/I uppercase localization inconsistencies across headers and labels.',
+      'Added domain-based test structure, cleartext HTTP / allowBackup / FLAG_SECURE security gate, and two-tier CI.',
+    ],
+  ),
+  _ChangelogRelease(
     version: '1.0.0-beta.15',
     date: '2026-12',
     itemsTr: <String>[

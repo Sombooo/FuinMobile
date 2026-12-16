@@ -383,6 +383,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
 
             _FuinField(
               label: t('fieldSite'),
+              lang: widget.i18n.lang,
               controller: _siteCtrl,
               hint: t('fieldSitePh'),
             ),
@@ -390,18 +391,21 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
             if (_entryType == 'login') ...<Widget>[
               _FuinField(
                 label: t('fieldUser'),
+                lang: widget.i18n.lang,
                 controller: _userCtrl,
                 hint: t('fieldUserPh'),
               ),
               _buildPasswordField(colors, t, strength),
               _FuinField(
                 label: t('fieldUrl'),
+                lang: widget.i18n.lang,
                 controller: _urlCtrl,
                 hint: t('fieldUrlPh'),
                 keyboardType: TextInputType.url,
               ),
               _FuinField(
                 label: t('fieldTotp'),
+                lang: widget.i18n.lang,
                 controller: _totpCtrl,
                 hint: t('fieldTotpPh'),
                 monospace: true,
@@ -430,12 +434,15 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
             if (_entryType == 'card') ...<Widget>[
               _FuinField(
                 label: t('fieldCardholder'),
+                lang: widget.i18n.lang,
                 controller: _cardholderCtrl,
               ),
               _FuinField(
                 label: _cardBrand.isNotEmpty && _cardBrand != 'generic'
-                    ? '${t('fieldCardNumber')} · ${_cardBrand.toUpperCase()}'
-                    : t('fieldCardNumber'),
+                    ? '${widget.i18n.upper('fieldCardNumber')} · ${_cardBrand.toUpperCase()}'
+                    : widget.i18n.upper('fieldCardNumber'),
+                lang: widget.i18n.lang,
+                uppercase: false,
                 controller: _cardNumberCtrl,
                 keyboardType: TextInputType.number,
                 monospace: true,
@@ -459,6 +466,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
                   Expanded(
                     child: _FuinField(
                       label: t('fieldCardExpiry'),
+                      lang: widget.i18n.lang,
                       controller: _cardExpiryCtrl,
                       keyboardType: TextInputType.number,
                       monospace: true,
@@ -478,6 +486,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
                   Expanded(
                     child: _FuinField(
                       label: t('fieldCardCvv'),
+                      lang: widget.i18n.lang,
                       controller: _cardCvvCtrl,
                       keyboardType: TextInputType.number,
                       monospace: true,
@@ -487,6 +496,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
                   Expanded(
                     child: _FuinField(
                       label: t('fieldCardPin'),
+                      lang: widget.i18n.lang,
                       controller: _cardPinCtrl,
                       keyboardType: TextInputType.number,
                       monospace: true,
@@ -499,6 +509,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
             if (_entryType == 'note')
               _FuinField(
                 label: t('fieldSecureNote'),
+                lang: widget.i18n.lang,
                 controller: _secureNoteCtrl,
                 maxLines: 5,
                 monospace: true,
@@ -537,17 +548,20 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
               const SizedBox(height: 12),
               _FuinField(
                 label: t('fieldSshFingerprint'),
+                lang: widget.i18n.lang,
                 controller: _sshFpCtrl,
                 monospace: true,
               ),
               _FuinField(
                 label: t('fieldSshPublic'),
+                lang: widget.i18n.lang,
                 controller: _sshPubCtrl,
                 maxLines: 2,
                 monospace: true,
               ),
               _FuinField(
                 label: t('fieldSshPrivate'),
+                lang: widget.i18n.lang,
                 controller: _sshPrivCtrl,
                 maxLines: 4,
                 monospace: true,
@@ -556,7 +570,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
 
             // Category chips
             Text(
-              t('fieldCategory').toUpperCase(),
+              widget.i18n.upper('fieldCategory'),
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
@@ -609,11 +623,13 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
 
             _FuinField(
               label: t('fieldTags'),
+              lang: widget.i18n.lang,
               controller: _tagsCtrl,
               hint: t('fieldTagsPh'),
             ),
             _FuinField(
               label: t('fieldNotes'),
+              lang: widget.i18n.lang,
               controller: _notesCtrl,
               hint: t('fieldNotesPh'),
               maxLines: 3,
@@ -623,7 +639,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
             Row(
               children: <Widget>[
                 Text(
-                  t('fieldCustomFields').toUpperCase(),
+                  widget.i18n.upper('fieldCustomFields'),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -753,7 +769,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
             if (_decryptedHistory.isNotEmpty) ...<Widget>[
               const SizedBox(height: 14),
               Text(
-                t('passwordHistoryTitle').toUpperCase(),
+                widget.i18n.upper('passwordHistoryTitle'),
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -835,7 +851,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Text(
-          t('fieldPassword').toUpperCase(),
+          widget.i18n.upper('fieldPassword'),
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,
@@ -936,21 +952,25 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
 class _FuinField extends StatelessWidget {
   const _FuinField({
     required this.label,
+    required this.lang,
     required this.controller,
     this.hint,
     this.maxLines = 1,
     this.keyboardType,
     this.monospace = false,
+    this.uppercase = true,
     this.onChanged,
     this.suffixIcon,
   });
 
   final String label;
+  final FuinLang lang;
   final TextEditingController controller;
   final String? hint;
   final int maxLines;
   final TextInputType? keyboardType;
   final bool monospace;
+  final bool uppercase;
   final ValueChanged<String>? onChanged;
   final Widget? suffixIcon;
 
@@ -961,7 +981,7 @@ class _FuinField extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Text(
-          label.toUpperCase(),
+          uppercase ? fuinUpperCase(label, lang) : label,
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,

@@ -308,7 +308,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byType(FuinSheetFrame),
-            matching: find.text('v1.0.0-beta.15'),
+            matching: find.text('v1.0.0-beta.16'),
           ),
           findsOneWidget,
         );

@@ -48,6 +48,8 @@ class _VaultScreenState extends State<VaultScreen> {
   String _activeFilterKey = 'cat_all';
   _VaultSortMode _sortMode = _VaultSortMode.name;
   String _installedVersion = FuinUpdateService.fallbackAppVersion;
+  bool _checkingUpdates = false;
+  String? _updateStatusNote;
 
   @override
   void initState() {
@@ -316,7 +318,7 @@ class _VaultScreenState extends State<VaultScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Text(
-                  t('filterTypesSection').toUpperCase(),
+                  widget.i18n.upper('filterTypesSection'),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -328,7 +330,7 @@ class _VaultScreenState extends State<VaultScreen> {
                 buildTwoColGrid(typeTiles),
                 const SizedBox(height: 18),
                 Text(
-                  t('filterCategoriesSection').toUpperCase(),
+                  widget.i18n.upper('filterCategoriesSection'),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -784,67 +786,78 @@ class _VaultScreenState extends State<VaultScreen> {
             color: colors.bg,
             border: Border(bottom: BorderSide(color: colors.border2)),
           ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: <Widget>[
-                _FilterPill(
-                  key: const Key('vault_filter_picker_btn'),
-                  icon: Icons.grid_view_outlined,
-                  trailingIcon: Icons.keyboard_arrow_down,
-                  label: pickerLabel,
-                  active: hasSpecificFilter,
-                  onTap: () => _openFilterPickerSheet(colors, t),
-                ),
-                if (hasSpecificFilter) ...<Widget>[
-                  const SizedBox(width: 4),
-                  InkWell(
-                    key: const Key('vault_filter_clear_btn'),
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () =>
-                        setState(() => _activeFilterKey = 'cat_all'),
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: colors.paper,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: colors.border),
-                      ),
-                      child: Icon(
-                        Icons.close,
-                        size: 13,
-                        color: colors.muted,
-                      ),
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final reserved = 292.0 + (trashedCount > 0 ? 18.0 : 0.0);
+              final double pickerMaxLabelWidth = hasSpecificFilter
+                  ? (constraints.maxWidth - reserved).clamp(68.0, 148.0)
+                  : 148.0;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: <Widget>[
+                    _FilterPill(
+                      key: const Key('vault_filter_picker_btn'),
+                      icon: Icons.grid_view_outlined,
+                      trailingIcon: Icons.keyboard_arrow_down,
+                      label: pickerLabel,
+                      maxLabelWidth: pickerMaxLabelWidth,
+                      active: hasSpecificFilter,
+                      onTap: () => _openFilterPickerSheet(colors, t),
                     ),
-                  ),
-                ],
-                const SizedBox(width: 8),
-                _FilterPill(
-                  icon: Icons.star_outline,
-                  label: t('cat_fav'),
-                  active: _activeFilterKey == 'cat_fav',
-                  onTap: () => setState(() {
-                    _activeFilterKey =
-                        _activeFilterKey == 'cat_fav' ? 'cat_all' : 'cat_fav';
-                  }),
+                    if (hasSpecificFilter) ...<Widget>[
+                      const SizedBox(width: 4),
+                      InkWell(
+                        key: const Key('vault_filter_clear_btn'),
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () =>
+                            setState(() => _activeFilterKey = 'cat_all'),
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: colors.paper,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Icon(
+                            Icons.close,
+                            size: 13,
+                            color: colors.muted,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    _FilterPill(
+                      icon: Icons.star_outline,
+                      label: t('cat_fav'),
+                      active: _activeFilterKey == 'cat_fav',
+                      onTap: () => setState(() {
+                        _activeFilterKey = _activeFilterKey == 'cat_fav'
+                            ? 'cat_all'
+                            : 'cat_fav';
+                      }),
+                    ),
+                    const SizedBox(width: 6),
+                    _FilterPill(
+                      icon: Icons.delete_outline,
+                      label: trashedCount > 0
+                          ? '${t('cat_trash')} ($trashedCount)'
+                          : t('cat_trash'),
+                      active: _activeFilterKey == 'cat_trash',
+                      destructive: _activeFilterKey == 'cat_trash',
+                      onTap: () => setState(() {
+                        _activeFilterKey = _activeFilterKey == 'cat_trash'
+                            ? 'cat_all'
+                            : 'cat_trash';
+                      }),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                _FilterPill(
-                  icon: Icons.delete_outline,
-                  label: trashedCount > 0
-                      ? '${t('cat_trash')} ($trashedCount)'
-                      : t('cat_trash'),
-                  active: _activeFilterKey == 'cat_trash',
-                  destructive: _activeFilterKey == 'cat_trash',
-                  onTap: () => setState(() {
-                    _activeFilterKey = _activeFilterKey == 'cat_trash'
-                        ? 'cat_all'
-                        : 'cat_trash';
-                  }),
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ),
 
@@ -1072,6 +1085,7 @@ class _VaultScreenState extends State<VaultScreen> {
       children: <Widget>[
         _SettingsGroupCard(
           title: t('themeLabel'),
+          lang: lang,
           child: _SegmentedOptionRow<ThemeMode>(
             value: mode,
             options: <(ThemeMode, String)>[
@@ -1085,6 +1099,7 @@ class _VaultScreenState extends State<VaultScreen> {
         const SizedBox(height: 12),
         _SettingsGroupCard(
           title: t('langLabel'),
+          lang: lang,
           child: _SegmentedOptionRow<FuinLang>(
             value: lang,
             options: <(FuinLang, String)>[
@@ -1097,6 +1112,7 @@ class _VaultScreenState extends State<VaultScreen> {
         const SizedBox(height: 12),
         _SettingsGroupCard(
           title: t('autoLockLabel'),
+          lang: lang,
           child: _SegmentedOptionRow<int>(
             value: lockMin,
             monospace: true,
@@ -1217,7 +1233,7 @@ class _VaultScreenState extends State<VaultScreen> {
           key: const Key('settings_update_card'),
           icon: Icons.system_update_outlined,
           title: t('updateCardTitle'),
-          subtitle: t('updateCardSub'),
+          subtitle: _updateStatusNote ?? t('updateCardSub'),
           badgeLabel: 'v$_installedVersion',
           badgeColor: colors.muted,
           badgeTint: colors.paper,
@@ -1267,21 +1283,30 @@ class _VaultScreenState extends State<VaultScreen> {
   }
 
   Future<void> _openUpdateChecker() async {
+    if (_checkingUpdates) return;
     final t = widget.i18n.t;
+    setState(() {
+      _checkingUpdates = true;
+      _updateStatusNote = t('updateChecking');
+    });
     FuinToastHost.show(context, t('updateChecking'));
 
     try {
       final res = await FuinUpdateService.checkForUpdate();
       if (!mounted) return;
       if (!res.hasUpdate || res.update == null) {
-        FuinToastHost.show(
-          context,
-          t('updateUpToDate', <String, String>{'ver': res.currentVersion}),
-        );
+        final upToDateMsg =
+            t('updateUpToDate', <String, String>{'ver': res.currentVersion});
+        setState(() => _updateStatusNote = upToDateMsg);
+        FuinToastHost.show(context, upToDateMsg);
         return;
       }
 
       final release = res.update!;
+      setState(() {
+        _updateStatusNote =
+            t('updateAvailableTitle', <String, String>{'ver': release.version});
+      });
       await showFuinDialog<void>(
         context: context,
         builder: (BuildContext dialogCtx) {
@@ -1402,21 +1427,43 @@ class _VaultScreenState extends State<VaultScreen> {
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                alignment: Alignment.center,
+                              ),
                               onPressed: busy
                                   ? null
                                   : () => Navigator.of(dialogCtx).pop(),
-                              child: Text(t('btnCancel')),
+                              child: Text(
+                                t('btnCancel'),
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton(
                               style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                alignment: Alignment.center,
                                 backgroundColor: colors.accent,
                                 foregroundColor: colors.bg,
                               ),
                               onPressed: busy ? null : runUpdate,
-                              child: Text(t('updateDownloadBtn')),
+                              child: Text(
+                                t('updateDownloadBtn'),
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ],
@@ -1431,10 +1478,13 @@ class _VaultScreenState extends State<VaultScreen> {
       );
     } catch (e) {
       if (mounted) {
-        FuinToastHost.show(
-          context,
-          t('updateFailedErr', <String, String>{'msg': e.toString()}),
-        );
+        final errMsg = t('updateFailedErr', <String, String>{'msg': e.toString()});
+        setState(() => _updateStatusNote = errMsg);
+        FuinToastHost.show(context, errMsg);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdates = false);
       }
     }
   }
@@ -1773,9 +1823,14 @@ class _ActionCard extends StatelessWidget {
 }
 
 class _SettingsGroupCard extends StatelessWidget {
-  const _SettingsGroupCard({required this.title, required this.child});
+  const _SettingsGroupCard({
+    required this.title,
+    required this.lang,
+    required this.child,
+  });
 
   final String title;
+  final FuinLang lang;
   final Widget child;
 
   @override
@@ -1792,7 +1847,7 @@ class _SettingsGroupCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            title.toUpperCase(),
+            fuinUpperCase(title, lang),
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -1889,6 +1944,7 @@ class _FilterPill extends StatelessWidget {
     this.icon,
     this.trailingIcon,
     this.destructive = false,
+    this.maxLabelWidth = 168,
   });
 
   final String label;
@@ -1897,6 +1953,7 @@ class _FilterPill extends StatelessWidget {
   final IconData? icon;
   final IconData? trailingIcon;
   final bool destructive;
+  final double maxLabelWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -1919,7 +1976,7 @@ class _FilterPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -1928,7 +1985,7 @@ class _FilterPill extends StatelessWidget {
                 const SizedBox(width: 4),
               ],
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 168),
+                constraints: BoxConstraints(maxWidth: maxLabelWidth),
                 child: Text(
                   label,
                   maxLines: 1,

@@ -27,6 +27,7 @@ class FuinToastHostState extends State<FuinToastHost>
   late final AnimationController _controller;
   Timer? _hideTimer;
   String? _message;
+  bool _isHiding = false;
 
   @override
   void initState() {
@@ -36,7 +37,8 @@ class FuinToastHostState extends State<FuinToastHost>
       duration: FuinMotion.enterDuration,
       reverseDuration: FuinMotion.exitDuration,
     )..addStatusListener((AnimationStatus status) {
-        if (status == AnimationStatus.dismissed && mounted) {
+        if (status == AnimationStatus.dismissed && _isHiding && mounted) {
+          _isHiding = false;
           setState(() => _message = null);
         }
       });
@@ -51,6 +53,7 @@ class FuinToastHostState extends State<FuinToastHost>
 
   void show(String message) {
     _hideTimer?.cancel();
+    _isHiding = false;
     final reduced = mounted && FuinMotion.isReducedMotion(context);
     setState(() => _message = message);
 
@@ -63,9 +66,11 @@ class FuinToastHostState extends State<FuinToastHost>
     _hideTimer = Timer(const Duration(seconds: 3), () {
       if (!mounted) return;
       if (FuinMotion.isReducedMotion(context)) {
+        _isHiding = false;
         _controller.value = 0.0;
         setState(() => _message = null);
       } else {
+        _isHiding = true;
         _controller.reverse();
       }
     });

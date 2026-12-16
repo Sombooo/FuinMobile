@@ -394,7 +394,7 @@ class _HealthSheetBodyState extends State<_HealthSheetBody> {
               ),
             if (metrics.weakEntries.isNotEmpty) ...<Widget>[
               Text(
-                t('healthWeakSection').toUpperCase(),
+                widget.i18n.upper('healthWeakSection'),
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -419,7 +419,7 @@ class _HealthSheetBodyState extends State<_HealthSheetBody> {
             ],
             if (metrics.reusedEntries.isNotEmpty) ...<Widget>[
               Text(
-                t('healthReusedSection').toUpperCase(),
+                widget.i18n.upper('healthReusedSection'),
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
