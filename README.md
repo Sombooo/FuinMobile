@@ -37,6 +37,12 @@ I’m a solo builder, not a security company. I use and test it every day, **but
 
 ---
 
+## Fuin Desktop (macOS & Windows)
+
+Looking for the desktop app and browser extensions? Check out **[Fuin Desktop](https://github.com/Sombooo/Fuin)** — for macOS and Windows, with Chrome/Brave/Edge & Firefox extensions and direct local Wi-Fi sync with Mobile.
+
+---
+
 ## Technical Details
 
 - **KDF & Vault Encryption:** Native C **Argon2id / Argon2d** FFI (`libfuin_argon2.so`: `64 MiB`, `3` iterations, `1` lane) derives keys for **AES-256-GCM** encrypted vaults with `.tmp` + `.bak` atomic replacement.
