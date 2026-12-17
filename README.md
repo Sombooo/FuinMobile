@@ -19,9 +19,9 @@ The native Flutter Android companion app for **[Fuin](https://github.com/Sombooo
 
 ## An Honest Note
 
-I built **Fuin Mobile** with the help of **AI coding tools**. Just like [Fuin Desktop](https://github.com/Sombooo/Fuin), there’s no big backstory—I simply wanted to build it, so I did. I’ve been working on it for a long time and I’m not stopping anytime soon. Since **`v1.0.0-beta.15`**, it’s rebuilt natively in **Flutter + Kotlin** for smooth 120fps scrolling and a compact ~55 MB APK.
+I built **Fuin Mobile** with the help of **AI coding tools**. Just like [Fuin Desktop](https://github.com/Sombooo/Fuin), there’s no big backstory—I simply wanted to build it, so I did. I’ve been working on it for a long time and I’m not going to stop. Since **`v1.0.0-beta.15`**, it’s rebuilt natively in **Flutter + Kotlin** for smooth 120fps scrolling and a compact ~55 MB APK.
 
-I’m a solo builder, not a security company. I use and test it every day, **but** no software is bug-free and it hasn’t had an external third-party audit yet. For now, Android APKs are distributed directly through GitHub Releases (verified with SHA-256 checksums and signing-certificate checks), and there’s no iOS version yet. Please don’t move your entire digital life over on day one—keep your current manager while testing, inspect the code, and let me know if anything feels off.
+I’m a solo builder, not a security company. I use and test it every day, **but** no software is bug-free and it hasn’t had an external third-party audit yet. For now, Android APKs are distributed directly through GitHub Releases (verified with SHA-256 checksums and signing-certificate checks), and there’s no iOS version yet. Please don’t move your entire digital life over on day one—keep your current manager while testing. If something doesn’t work as expected, I’m genuinely sorry—let me know and I’ll do my best to fix it right away.
 
 ---
 
