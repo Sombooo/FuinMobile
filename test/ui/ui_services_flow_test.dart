@@ -206,7 +206,7 @@ void main() {
       await tester.tap(find.byKey(const Key('vault_add_fab')));
       await pumpUntilFound(tester, find.byKey(const Key('edit_sheet_save_btn')));
       await tester.enterText(sheetTextFields.at(0), 'github.com');
-      await tester.enterText(sheetTextFields.at(1), 'kadir@example.com');
+      await tester.enterText(sheetTextFields.at(1), 'sombo@example.com');
       await tester.enterText(find.byKey(const Key('edit_sheet_password_field')), 'Str0ng#GitHub2026!');
       await tester.tap(find.byKey(const Key('edit_sheet_save_btn')));
       await pumpUntilGone(tester, find.byType(FuinSheetFrame));

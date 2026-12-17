@@ -35,7 +35,7 @@ void main() {
         <String, dynamic>{
           'id': 'conflict-1',
           'site': 'github.com',
-          'username': 'kadir',
+          'username': 'sombo',
           'password': 'old-password',
           'updatedAt': now - 2000,
         },
@@ -68,7 +68,7 @@ void main() {
         <String, dynamic>{
           'id': 'conflict-1',
           'site': 'github.com',
-          'username': 'kadir',
+          'username': 'sombo',
           'password': 'new-password',
           'updatedAt': now - 1000,
         },
@@ -163,7 +163,7 @@ void main() {
     });
 
     test('Live bidirectional Desktop Node (sync-lan.js) <-> Flutter XChaCha20-Poly1305 parity', () async {
-      final desktopSyncFile = File('/Users/kadir/Fuin/sync-lan.js');
+      final desktopSyncFile = File('../Fuin/sync-lan.js');
       if (!desktopSyncFile.existsSync()) {
         return; // Desktop repo absent in CI sandbox
       }
@@ -180,9 +180,9 @@ void main() {
       );
 
       final nodeScript = r'''
-const sl = require('/Users/kadir/Fuin/sync-lan.js');
-const pairKeyHex = process.argv[1];
-const packetJson = process.argv[2];
+const sl = require(process.argv[1]);
+const pairKeyHex = process.argv[2];
+const packetJson = process.argv[3];
 const keyBuf = Buffer.from(pairKeyHex, 'hex');
 const decrypted = sl.decryptLanPayload(JSON.parse(packetJson), keyBuf);
 const response = sl.encryptLanPayload({
@@ -196,7 +196,13 @@ process.stdout.write(JSON.stringify(response));
 
       final proc = await Process.run(
         'node',
-        <String>['-e', nodeScript, pairKeyHex, jsonEncode(fromFlutter)],
+        <String>[
+          '-e',
+          nodeScript,
+          desktopSyncFile.absolute.path,
+          pairKeyHex,
+          jsonEncode(fromFlutter),
+        ],
       );
       expect(proc.exitCode, 0, reason: 'Node stderr: ${proc.stderr}');
 
@@ -358,8 +364,8 @@ process.stdout.write(JSON.stringify(response));
     test('Parses Chrome CSV & Bitwarden JSON, deduplicates duplicates, rejects encrypted Bitwarden', () {
       const chromeCsv =
           '\uFEFFname,url,username,password,note\n'
-          'GitHub,https://github.com,kadir,Secret#1,"multi\nline"\n'
-          'GitHub,https://github.com,kadir,Secret#1,"dup"\n';
+          'GitHub,https://github.com,sombo,Secret#1,"multi\nline"\n'
+          'GitHub,https://github.com,sombo,Secret#1,"dup"\n';
 
       final csvRes = VaultImporter.importFromText(chromeCsv);
       expect(csvRes.format, 'chrome_csv');
@@ -398,7 +404,7 @@ process.stdout.write(JSON.stringify(response));
         const VaultEntry(
           id: 'e1',
           site: 'github.com',
-          username: 'kadir',
+          username: 'sombo',
           password: 'old',
           url: 'https://github.com',
         ),
@@ -409,7 +415,7 @@ process.stdout.write(JSON.stringify(response));
           <String, dynamic>{
             'id': 'save-1',
             'url': 'https://gist.github.com/login',
-            'username': 'kadir',
+            'username': 'sombo',
             'password': 'new-pw',
           },
           <String, dynamic>{

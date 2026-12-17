@@ -24,7 +24,7 @@ void main() {
           id: 'k1',
           type: 'login',
           site: 'GitHub',
-          username: 'kadir@example.com',
+          username: 'sombo@example.com',
           password: 'S3cure!KdbxPassword#1',
           url: 'https://github.com/login',
           totp: 'JBSWY3DPEHPK3PXP',
@@ -51,7 +51,7 @@ void main() {
           id: 'k3',
           type: 'card',
           site: 'Main Card',
-          cardholderName: 'KADIR TEST',
+          cardholderName: 'SOMBO TEST',
           cardNumber: '4111111111111111',
           cardExpiry: '12/29',
           cardCvv: '777',
@@ -85,7 +85,7 @@ void main() {
 
       final login = imported.firstWhere((e) => e.site == 'GitHub');
       expect(login.type, 'login');
-      expect(login.username, 'kadir@example.com');
+      expect(login.username, 'sombo@example.com');
       expect(login.password, 'S3cure!KdbxPassword#1');
       expect(login.url, 'https://github.com/login');
       expect(login.totp, 'JBSWY3DPEHPK3PXP');
@@ -143,7 +143,7 @@ void main() {
                   'type': 'login',
                   'metadata': <String, dynamic>{'name': 'Proton Bank', 'note': 'Backup PIN 99'},
                   'content': <String, dynamic>{
-                    'itemEmail': 'kadir@proton.me',
+                    'itemEmail': 'sombo@proton.me',
                     'password': 'Proton#Login99',
                     'urls': <String>['https://bank.proton.example'],
                     'totpUri': 'otpauth://totp/Bank?secret=JBSWY3DPEHPK3PXP',
@@ -166,7 +166,7 @@ void main() {
       final jsonRes = VaultImporter.importFromText(protonJson);
       expect(jsonRes.entries.length, 2);
       expect(jsonRes.entries.first.site, 'Proton Bank');
-      expect(jsonRes.entries.first.username, 'kadir@proton.me');
+      expect(jsonRes.entries.first.username, 'sombo@proton.me');
       expect(jsonRes.entries.first.category, 'Finans');
       expect(jsonRes.entries.first.fav, isTrue);
 

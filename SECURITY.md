@@ -19,6 +19,7 @@ Fuin Mobile is engineered around a strict **zero-knowledge, offline-first, peer-
 - **Local LAN Sync (P2P):**
   - Initial trust is established once via optical QR pairing carrying a 256-bit CSPRNG `pairKey` (never cloud relays).
   - Sync requests/responses use **XChaCha20-Poly1305** AEAD (`AAD = FUIN_LAN_SYNC_V1_PROTOCOL`), strict `RFC1918` / loopback IPv4 validation, disabled HTTP redirects, `direction === 'response'` checks, `requestNonce` cryptographic binding, 120-second timestamp windows, and 5-minute response-nonce replay protection.
+  - `android:usesCleartextTraffic="true"` is declared exclusively to allow direct local HTTP sockets to validated private `RFC1918` / loopback LAN peers (where all payloads remain end-to-end encrypted with `XChaCha20-Poly1305` AEAD), while all external internet requests (HIBP breach checks and GitHub Release updates) strictly enforce HTTPS.
   - Two-way merging (`SyncMergeEngine`) uses deterministic LWW + history preservation with multi-type semantic key unification to prevent duplicate drift across Desktop and Mobile.
 - **KDBX 4.0 & Verified Updates:** KDBX parsing rejects unsafe `<!DOCTYPE` / `<!ENTITY` (XXE) declarations, verifies HMAC-SHA256 header & block integrity, and bounds XML node depth/count. In-app updates enforce HTTPS trusted release URL allowlisting, mandatory SHA-256 digest verification, and signing certificate matching before install.
 

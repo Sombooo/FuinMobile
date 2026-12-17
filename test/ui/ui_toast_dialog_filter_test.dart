@@ -155,7 +155,7 @@ void main() {
             const VaultEntry(
               id: 'dev-1',
               site: 'GitHub Token',
-              username: 'kadir',
+              username: 'sombo',
               password: 'Strong#DevPassword1',
               category: 'Geliştirici / Araçlar',
             ),
