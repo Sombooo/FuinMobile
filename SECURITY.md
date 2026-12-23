@@ -24,5 +24,13 @@ Fuin Mobile is engineered around a strict **zero-knowledge, offline-first, peer-
   - Two-way merging (`SyncMergeEngine`) uses deterministic LWW + history preservation with multi-type semantic key unification to prevent duplicate drift across Desktop and Mobile.
 - **KDBX 4.0 & Verified Updates:** KDBX parsing rejects unsafe `<!DOCTYPE` / `<!ENTITY` (XXE) declarations, verifies HMAC-SHA256 header & block integrity, and bounds XML node depth/count. In-app updates enforce HTTPS trusted release URL allowlisting, mandatory SHA-256 digest verification, and signing certificate matching before install.
 
-## Responsible Disclosure
-If you discover a security vulnerability, please open a confidential GitHub Security Advisory (`Sombooo/FuinMobile`) before public disclosure.
+## 4. Vulnerability Reporting & Responsible Disclosure
+We welcome security researchers and independent auditors to inspect Fuin Mobile's open-source codebase. Fuin Mobile maintains an RFC 9116 security policy:
+
+- **Confidential Advisories (Preferred):** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/Sombooo/FuinMobile/security/advisories) before public disclosure.
+- **Security Contact:** [hellofuin@gmail.com](mailto:hellofuin@gmail.com)
+- **RFC 9116 Policy:** [/.well-known/security.txt](./.well-known/security.txt)
+- **Coordinated Disclosure Process:** Please include reproduction steps, affected version/commit, and impact assessment. We review reports, coordinate a fix before public disclosure, and credit researchers in release notes when requested.
+
+## 5. Release Verification
+- Step-by-step instructions for verifying APK checksums (`SHA256SUMS.txt`), signing certificate SHA-256 fingerprints, CycloneDX SBOMs, and GitHub SLSA Build Provenance attestations are documented in [`VERIFYING_RELEASES.md`](./VERIFYING_RELEASES.md).
