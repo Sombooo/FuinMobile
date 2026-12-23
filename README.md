@@ -18,29 +18,26 @@ The native Flutter Android companion app for **[Fuin](https://github.com/Sombooo
 
 <br />
 
-## An Honest Note
-
-I built **Fuin Mobile** with the help of **AI coding tools**. Just like [Fuin Desktop](https://github.com/Sombooo/Fuin), there’s no big backstory—I simply wanted to build it, so I did. I’ve been working on it for a long time and I’m not going to stop. Since **`v1.0.0-beta.15`**, it’s rebuilt natively in **Flutter + Kotlin** for smooth 120fps scrolling and a compact ~55 MB APK.
-
-I’m a solo builder, not a security company. I use and test it every day, **but** no software is bug-free and it hasn’t had an external third-party audit yet. For now, Android APKs are distributed directly through GitHub Releases (verified with SHA-256 checksums and signing-certificate checks), and there’s no iOS version yet. Please don’t move your entire digital life over on day one—keep your current manager while testing. If something doesn’t work as expected, I’m genuinely sorry—let me know and I’ll do my best to fix it right away.
+> [!NOTE]
+> **Fuin Mobile** is built by a solo developer with the help of **AI coding tools**. It hasn’t had an external third-party security audit yet. Android APKs are currently distributed via GitHub Releases (no iOS version yet). Keep a backup while testing.
 
 ---
 
-## How It Works & Features
+## How It Works
 
-- **100% Local Vault:** Everything stays encrypted on your phone—works completely offline on its own or paired with [Fuin Desktop](https://github.com/Sombooo/Fuin).
-- **Logins, 2FA, Cards, Notes, SSH Keys & Passkeys:** Store logins, TOTP 2FA codes (with offline QR scanner), payment cards, secure notes, Ed25519 SSH keys, and WebAuthn passkeys with categories, `#tags`, and password history.
-- **Direct Desktop Sync (LAN P2P):** Pair once via QR code, then sync edits both ways over your local Wi-Fi or phone hotspot with zero cloud relays.
-- **Native Android Autofill & Passkeys:** Autofill across apps and browsers via Android’s `AutofillService` and Android 14+ `CredentialProviderService`, gated by biometric unlock and APK signature checks.
-- **Health Check & Safety Guards:** Offline password generator, weak/reused audit, opt-in HaveIBeenPwned k-Anonymity check, recovery key confirmations, and verified in-app GitHub Release updates.
-- **No Lock-In:** Bidirectional **KeePass (`.kdbx` 4.0)**, portable `.fuin` encrypted backups, and imports from **Bitwarden**, **Proton Pass**, **1Password**, **LastPass**, and **Chrome CSV**.
-- **Comfort:** **Zen Dark** and **Warm Paper** themes, Turkish & English UI, and biometric unlock.
+- **Local Encrypted Vault:** One encrypted vault on your phone for logins, 2FA (TOTP with offline QR scanner), cards, notes, SSH keys, and passkeys. Works standalone or paired with Desktop—no accounts, no cloud.
+- **Direct LAN Sync:** Pair once via QR code and sync both ways with Fuin Desktop over local Wi-Fi or hotspot.
+- **Native Android Autofill & Passkeys:** System-wide autofill (`AutofillService`) and Android 14+ passkeys (`CredentialProviderService`), gated by biometric unlock and APK signature checks.
+- **No Lock-In:** Import/export **KeePass (`.kdbx` 4.0)** and `.fuin` backups, plus imports from Bitwarden, Proton Pass, 1Password, LastPass, or Chrome CSV.
+- **Essentials:** Password generator, health audit (opt-in HIBP k-Anonymity), verified in-app updates, biometric unlock, Zen Dark / Warm Paper themes, and EN/TR UI.
 
 ---
 
-## Fuin Desktop (macOS & Windows)
+## Fuin Desktop
 
-Looking for the desktop app and browser extensions? Check out **[Fuin Desktop](https://github.com/Sombooo/Fuin)** — for macOS and Windows, with Chrome/Brave/Edge & Firefox extensions and direct local Wi-Fi sync with Mobile.
+There is also a desktop app (**Fuin**) for macOS and Windows with browser extensions and direct local Wi-Fi sync.
+
+[![Fuin Desktop on GitHub](https://img.shields.io/badge/Fuin_Desktop-macOS_%7C_Windows-5a9a6e?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Sombooo/Fuin)
 
 ---
 
