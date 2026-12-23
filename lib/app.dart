@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'i18n/fuin_i18n.dart';
+import 'services/native_bridge.dart';
 import 'state/vault_controller.dart';
 import 'theme/fuin_theme.dart';
 import 'ui/screens/lock_screen.dart';
@@ -49,6 +50,7 @@ class _FuinAppState extends State<FuinApp> with WidgetsBindingObserver {
           themeController: _themeController,
           i18nController: _i18nController,
         );
+    FuinNativeBridge.setOnScreenOffHandler(_vaultController.handleScreenOff);
     unawaited(_vaultController.init());
   }
 
@@ -59,6 +61,7 @@ class _FuinAppState extends State<FuinApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    FuinNativeBridge.setOnScreenOffHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     if (_ownsVaultController) _vaultController.dispose();
     if (_ownsThemeController) _themeController.dispose();

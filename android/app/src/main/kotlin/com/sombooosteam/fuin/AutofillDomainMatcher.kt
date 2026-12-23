@@ -172,6 +172,24 @@ object AutofillDomainMatcher {
         return KNOWN_NATIVE_APP_DOMAINS[packageName.lowercase(Locale.ROOT).trim()] ?: emptySet()
     }
 
+    /**
+     * Returns true ONLY when the given domain matches the native package's reverse-DNS owner brand
+     * or curated official domain alias list (e.g. `com.instagram.android` <-> `instagram.com`).
+     */
+    fun isDomainOwnedByPackage(packageName: String?, rawDomain: String?): Boolean {
+        if (packageName.isNullOrBlank() || rawDomain.isNullOrBlank()) return false
+        val pkgLower = packageName.lowercase(Locale.ROOT).trim()
+        val normDomain = normalizeDomain(rawDomain)
+        if (pkgLower.isEmpty() || normDomain.isEmpty()) return false
+
+        val pkgOwner = extractReverseDomainOwner(pkgLower)
+        if (pkgOwner != null && getRegistrableBrandLabel(normDomain) == pkgOwner) {
+            return true
+        }
+        val knownAppDomains = getKnownAppDomains(pkgLower)
+        return knownAppDomains.any { known -> isDomainMatch(known, normDomain) }
+    }
+
     private fun stripIpv6Brackets(host: String): String {
         val h = host.lowercase(Locale.ROOT).trim().trimEnd('.')
         return if (h.startsWith("[") && h.endsWith("]")) h.substring(1, h.length - 1) else h
@@ -552,6 +570,14 @@ object AutofillDomainMatcher {
             }
         }
 
+        // Fail-closed in-app WebView / unlisted browser guard:
+        // If a non-browser package presents a webDomain that does NOT belong to that package,
+        // never auto-suggest the host app's credentials or previously linked entries.
+        val untrustedWebDomain = normalizeDomain(rawWebDomain)
+        if (untrustedWebDomain.isNotEmpty() && !isDomainOwnedByPackage(pkgLower, untrustedWebDomain)) {
+            return emptyList()
+        }
+
         // 1. Trusted hybrid WebView domain owned by the package itself
         if (!trustedDomain.isNullOrEmpty()) {
             val domainMatches = matchEntriesByDomain(entries, trustedDomain)
@@ -566,10 +592,28 @@ object AutofillDomainMatcher {
         val results = mutableListOf<AutofillVaultEntry>()
 
         for (entry in entries) {
-            // 2a. User-linked entry via manual picker (verified by pinned APK cert above)
+            // 2a. User-linked entry via manual picker (verified by pinned APK cert above).
+            // When a WebView domain is present, restrict linked entries to ones matching that domain or androidapp://<pkg>.
             if (pinned != null && pinned.linkedEntryIds.contains(entry.id)) {
-                results.add(entry)
-                continue
+                val allowedForContext = if (untrustedWebDomain.isEmpty()) {
+                    true
+                } else {
+                    val normEntryDomain = normalizeDomain(entry.domain)
+                    val matchesDomain = (normEntryDomain.isNotEmpty() && isDomainMatch(untrustedWebDomain, normEntryDomain)) ||
+                        entry.urls.any { rawU ->
+                            val normU = normalizeDomain(rawU)
+                            normU.isNotEmpty() && isDomainMatch(untrustedWebDomain, normU)
+                        }
+                    val matchesPkgUri = entry.urls.any { rawU ->
+                        val u = rawU.lowercase(Locale.ROOT).trim()
+                        u == pkgLower || u == "androidapp://$pkgLower" || u.startsWith("androidapp://$pkgLower#")
+                    }
+                    matchesDomain || matchesPkgUri
+                }
+                if (allowedForContext) {
+                    results.add(entry)
+                    continue
+                }
             }
 
             // 2b. Explicit androidapp://<pkg> or androidapp://<pkg>#<sha256> URI in vault entry

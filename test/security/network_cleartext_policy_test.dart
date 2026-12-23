@@ -52,9 +52,28 @@ void main() {
       expect(breachSrc.contains('https://api.pwnedpasswords.com'), isTrue);
     });
 
-    test('AndroidManifest disables backup and all 4 sensitive Activities enforce FLAG_SECURE', () {
+    test('AndroidManifest, XML rules, and all 4 sensitive Activities enforce backup/cleartext/overlay/screen hardening', () {
       final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest.contains('android:allowBackup="false"'), isTrue);
+      expect(manifest.contains('android:fullBackupContent="false"'), isTrue);
+      expect(manifest.contains('android:dataExtractionRules="@xml/data_extraction_rules"'), isTrue);
+      expect(manifest.contains('android:usesCleartextTraffic="false"'), isTrue);
+      expect(manifest.contains('android:networkSecurityConfig="@xml/network_security_config"'), isTrue);
+      expect(manifest.contains('android:memtagMode="async"'), isTrue);
+      expect(manifest.contains('android.permission.HIDE_OVERLAY_WINDOWS'), isTrue);
+
+      final nscFile = File('android/app/src/main/res/xml/network_security_config.xml');
+      expect(nscFile.existsSync(), isTrue);
+      final nsc = nscFile.readAsStringSync();
+      expect(nsc.contains('cleartextTrafficPermitted="false"'), isTrue);
+      expect(nsc.contains('<certificates src="system"'), isTrue);
+
+      final derFile = File('android/app/src/main/res/xml/data_extraction_rules.xml');
+      expect(derFile.existsSync(), isTrue);
+      final der = derFile.readAsStringSync();
+      expect(der.contains('<cloud-backup>'), isTrue);
+      expect(der.contains('<device-transfer>'), isTrue);
+      expect(der.contains('<exclude domain="root"'), isTrue);
 
       const ktBase = 'android/app/src/main/kotlin/com/sombooosteam/fuin';
       for (final activity in <String>[
@@ -69,7 +88,37 @@ void main() {
           isTrue,
           reason: '$activity must enforce FLAG_SECURE',
         );
+        expect(
+          src.contains('window.setHideOverlayWindows(true)'),
+          isTrue,
+          reason: '$activity must enforce setHideOverlayWindows(true)',
+        );
       }
+
+      final mainSrc = File('$ktBase/MainActivity.kt').readAsStringSync();
+      expect(mainSrc.contains('Intent.ACTION_SCREEN_OFF'), isTrue);
+      expect(mainSrc.contains('AutofillSecureStore.clearSession'), isTrue);
+      expect(mainSrc.contains('com.sombooosteam.fuin/lifecycle'), isTrue);
+      expect(mainSrc.contains('BiometricPrompt.CryptoObject'), isTrue);
+      expect(mainSrc.contains('BIOMETRIC_STRONG'), isTrue);
+      expect(mainSrc.contains('DEVICE_CREDENTIAL'), isFalse);
+
+      final bioKsFile = File('$ktBase/FuinBiometricKeyStore.kt');
+      expect(bioKsFile.existsSync(), isTrue);
+      final bioKsSrc = bioKsFile.readAsStringSync();
+      expect(bioKsSrc.contains('BIOMETRIC_STRONG'), isTrue);
+      expect(bioKsSrc.contains('FEATURE_STRONGBOX_KEYSTORE'), isTrue);
+      expect(bioKsSrc.contains('SECURITY_LEVEL_STRONGBOX'), isTrue);
+      expect(bioKsSrc.contains('SECURITY_LEVEL_TRUSTED_ENVIRONMENT'), isTrue);
+      expect(bioKsSrc.contains('setInvalidatedByBiometricEnrollment(true)'), isTrue);
+      expect(bioKsSrc.contains('setUnlockedDeviceRequired(true)'), isTrue);
+      expect(bioKsSrc.contains('AUTH_BIOMETRIC_STRONG'), isTrue);
+      expect(bioKsSrc.contains('BOOT_COUNT'), isTrue);
+      expect(bioKsSrc.contains('DEVICE_CREDENTIAL'), isFalse);
+
+      final afStoreSrc = File('$ktBase/AutofillSecureStore.kt').readAsStringSync();
+      expect(afStoreSrc.contains('FuinBiometricKeyStore.buildAuthBoundKeySpec'), isTrue);
+      expect(afStoreSrc.contains('FuinBiometricKeyStore.inspectKeySecurityLevel'), isTrue);
     });
   });
 }

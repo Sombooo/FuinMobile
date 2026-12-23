@@ -1,8 +1,11 @@
 package com.sombooosteam.fuin
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,6 +33,7 @@ class MainActivity : FlutterFragmentActivity() {
         private const val CH_QR = "com.sombooosteam.fuin/qr"
         private const val CH_FILE = "com.sombooosteam.fuin/file"
         private const val CH_UPDATER = "com.sombooosteam.fuin/updater"
+        private const val CH_LIFECYCLE = "com.sombooosteam.fuin/lifecycle"
 
         private const val REQ_QR_SCAN = 9101
         private const val REQ_PICK_FILE = 9102
@@ -37,6 +41,8 @@ class MainActivity : FlutterFragmentActivity() {
         private const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
     }
 
+    private var lifecycleChannel: MethodChannel? = null
+    private var screenOffReceiver: BroadcastReceiver? = null
     private var pendingQrResult: MethodChannel.Result? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -45,17 +51,49 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Enforce screen capture protection synchronously at startup (AGENTS.md invariant)
+        // Enforce screen capture protection and tapjacking overlay defense synchronously at startup
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setHideOverlayWindows(true)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                    AutofillSecureStore.clearSession(this@MainActivity)
+                    runOnUiThread {
+                        lifecycleChannel?.invokeMethod("onScreenOff", null)
+                    }
+                }
+            }
+        }
+        screenOffReceiver = receiver
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        screenOffReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        screenOffReceiver = null
+        lifecycleChannel = null
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
+        lifecycleChannel = MethodChannel(messenger, CH_LIFECYCLE)
         MethodChannel(messenger, CH_AUTOFILL).setMethodCallHandler(::handleAutofill)
         MethodChannel(messenger, CH_CLIPBOARD).setMethodCallHandler(::handleClipboard)
         MethodChannel(messenger, CH_BIOMETRIC).setMethodCallHandler(::handleBiometric)
@@ -78,7 +116,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 "prepareBiometricKey" -> {
                     val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        AutofillSecureStore.ensureBiometricAuthKey()
+                        AutofillSecureStore.ensureBiometricAuthKey(this)
                     } else {
                         false
                     }
@@ -208,24 +246,61 @@ class MainActivity : FlutterFragmentActivity() {
     private fun handleBiometric(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isAvailable" -> {
-                val manager = BiometricManager.from(this)
-                val authenticators =
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                val can = manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
-                result.success(can)
+                result.success(FuinBiometricKeyStore.isStrongBiometricAvailable(this))
             }
-            "authenticate" -> {
+            "getStatus" -> {
+                result.success(FuinBiometricKeyStore.getStatus(this))
+            }
+            "markManualUnlock" -> {
+                result.success(FuinBiometricKeyStore.markManualUnlockBootCount(this))
+            }
+            "clearSecret" -> {
+                result.success(FuinBiometricKeyStore.clearAll(this))
+            }
+            "enrollSecret" -> {
                 val title = call.argument<String>("title") ?: "Fuin"
                 val subtitle = call.argument<String>("subtitle") ?: ""
-                val authenticators =
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
-
+                val negativeButton = (call.argument<String>("negativeButton") ?: "").ifBlank { "Cancel" }
+                val secretBytes = call.argument<ByteArray>("secretBytes")
+                if (secretBytes == null || secretBytes.isEmpty()) {
+                    result.success(
+                        mapOf(
+                            "ok" to false,
+                            "securityLevel" to "none",
+                            "status" to "invalid_input",
+                        ),
+                    )
+                    return
+                }
+                if (!FuinBiometricKeyStore.isStrongBiometricAvailable(this)) {
+                    secretBytes.fill(0)
+                    result.success(
+                        mapOf(
+                            "ok" to false,
+                            "securityLevel" to "none",
+                            "status" to "unavailable",
+                        ),
+                    )
+                    return
+                }
+                val prep = FuinBiometricKeyStore.createEnrollCipher(this)
+                if (prep == null) {
+                    secretBytes.fill(0)
+                    result.success(
+                        mapOf(
+                            "ok" to false,
+                            "securityLevel" to "none",
+                            "status" to "hardware_unavailable",
+                        ),
+                    )
+                    return
+                }
+                val (cipher, level) = prep
                 val promptInfo = BiometricPrompt.PromptInfo.Builder()
                     .setTitle(title)
                     .apply { if (subtitle.isNotEmpty()) setSubtitle(subtitle) }
-                    .setAllowedAuthenticators(authenticators)
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButtonText(negativeButton)
                     .build()
 
                 var settled = false
@@ -237,21 +312,139 @@ class MainActivity : FlutterFragmentActivity() {
                         override fun onAuthenticationSucceeded(
                             authResult: BiometricPrompt.AuthenticationResult,
                         ) {
-                            if (!settled) {
-                                settled = true
-                                result.success(true)
+                            if (settled) return
+                            settled = true
+                            val stored = try {
+                                FuinBiometricKeyStore.finishEnrollAndStore(
+                                    this@MainActivity,
+                                    authResult.cryptoObject?.cipher ?: cipher,
+                                    secretBytes,
+                                )
+                            } finally {
+                                secretBytes.fill(0)
                             }
+                            result.success(
+                                mapOf(
+                                    "ok" to stored,
+                                    "securityLevel" to if (stored) level.wireName else "none",
+                                    "status" to if (stored) "ok" else "error",
+                                ),
+                            )
                         }
 
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                            if (!settled) {
-                                settled = true
-                                result.success(false)
-                            }
+                            if (settled) return
+                            settled = true
+                            secretBytes.fill(0)
+                            result.success(
+                                mapOf(
+                                    "ok" to false,
+                                    "securityLevel" to "none",
+                                    "status" to "cancelled",
+                                ),
+                            )
                         }
                     },
                 )
-                prompt.authenticate(promptInfo)
+                try {
+                    prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+                } catch (_: Throwable) {
+                    if (!settled) {
+                        settled = true
+                        secretBytes.fill(0)
+                        result.success(
+                            mapOf(
+                                "ok" to false,
+                                "securityLevel" to "none",
+                                "status" to "error",
+                            ),
+                        )
+                    }
+                }
+            }
+            "unlockSecret" -> {
+                val title = call.argument<String>("title") ?: "Fuin"
+                val subtitle = call.argument<String>("subtitle") ?: ""
+                val negativeButton = (call.argument<String>("negativeButton") ?: "").ifBlank { "Cancel" }
+                if (!FuinBiometricKeyStore.isStrongBiometricAvailable(this)) {
+                    result.success(mapOf("status" to "unavailable"))
+                    return
+                }
+                when (val prep = FuinBiometricKeyStore.prepareDecryptCipher(this)) {
+                    FuinBiometricKeyStore.DecryptCipherPrep.RebootRequired -> {
+                        result.success(mapOf("status" to "reboot_required"))
+                    }
+                    FuinBiometricKeyStore.DecryptCipherPrep.Invalidated -> {
+                        result.success(mapOf("status" to "invalidated"))
+                    }
+                    FuinBiometricKeyStore.DecryptCipherPrep.Unavailable -> {
+                        result.success(mapOf("status" to "unavailable"))
+                    }
+                    is FuinBiometricKeyStore.DecryptCipherPrep.Ready -> {
+                        val cipher = prep.cipher
+                        val ciphertext = prep.ciphertext
+                        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                            .setTitle(title)
+                            .apply { if (subtitle.isNotEmpty()) setSubtitle(subtitle) }
+                            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                            .setNegativeButtonText(negativeButton)
+                            .build()
+
+                        var settled = false
+                        val executor = ContextCompat.getMainExecutor(this)
+                        val prompt = BiometricPrompt(
+                            this,
+                            executor,
+                            object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(
+                                    authResult: BiometricPrompt.AuthenticationResult,
+                                ) {
+                                    if (settled) return
+                                    settled = true
+                                    var plain: ByteArray? = null
+                                    try {
+                                        plain = FuinBiometricKeyStore.finishDecrypt(
+                                            authResult.cryptoObject?.cipher ?: cipher,
+                                            ciphertext,
+                                        )
+                                        if (plain != null && plain.isNotEmpty()) {
+                                            result.success(
+                                                mapOf(
+                                                    "status" to "ok",
+                                                    "secretBytes" to plain,
+                                                ),
+                                            )
+                                        } else {
+                                            result.success(mapOf("status" to "error"))
+                                        }
+                                    } finally {
+                                        plain?.fill(0)
+                                        ciphertext.fill(0)
+                                    }
+                                }
+
+                                override fun onAuthenticationError(
+                                    errorCode: Int,
+                                    errString: CharSequence,
+                                ) {
+                                    if (settled) return
+                                    settled = true
+                                    ciphertext.fill(0)
+                                    result.success(mapOf("status" to "cancelled"))
+                                }
+                            },
+                        )
+                        try {
+                            prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+                        } catch (_: Throwable) {
+                            if (!settled) {
+                                settled = true
+                                ciphertext.fill(0)
+                                result.success(mapOf("status" to "error"))
+                            }
+                        }
+                    }
+                }
             }
             else -> result.notImplemented()
         }

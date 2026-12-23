@@ -128,12 +128,12 @@ class FuinRecoveryService {
     }
   }
 
-  static Future<EncryptedRecoveryPayload> encryptPasswordForRecovery(
-    String masterPassword,
+  static Future<EncryptedRecoveryPayload> encryptPasswordBytesForRecovery(
+    Uint8List masterPasswordBytes,
     String rawRecoveryKey, {
     Uint8List Function(int length)? randomBytes,
   }) async {
-    if (masterPassword.isEmpty) {
+    if (masterPasswordBytes.isEmpty) {
       throw ArgumentError('Master password is required');
     }
     final canonicalKey = normalizeRecoveryKey(rawRecoveryKey);
@@ -145,7 +145,7 @@ class FuinRecoveryService {
     final salt = rng(FuinCrypto.saltBytes);
     final iv = rng(FuinCrypto.ivBytes);
     Uint8List? derivedKey;
-    Uint8List? plainBytes;
+    Uint8List? plainCopy;
 
     try {
       derivedKey = await FuinArgon2.deriveKey(
@@ -153,10 +153,10 @@ class FuinRecoveryService {
         salt,
         FuinArgon2Params.mobileLocal,
       );
-      plainBytes = Uint8List.fromList(utf8.encode(masterPassword));
+      plainCopy = Uint8List.fromList(masterPasswordBytes);
 
       final box = await _aesGcm.encrypt(
-        plainBytes,
+        plainCopy,
         secretKey: SecretKey(derivedKey),
         nonce: iv,
       );
@@ -182,7 +182,7 @@ class FuinRecoveryService {
       );
     } finally {
       FuinCrypto.zeroize(derivedKey);
-      FuinCrypto.zeroize(plainBytes);
+      FuinCrypto.zeroize(plainCopy);
       if (randomBytes == null) {
         FuinCrypto.zeroize(salt);
         FuinCrypto.zeroize(iv);
@@ -190,13 +190,33 @@ class FuinRecoveryService {
     }
   }
 
-  Future<String> createAndStoreRecoveryKey(
-    String masterPassword, {
+  static Future<EncryptedRecoveryPayload> encryptPasswordForRecovery(
+    String masterPassword,
+    String rawRecoveryKey, {
+    Uint8List Function(int length)? randomBytes,
+  }) async {
+    if (masterPassword.isEmpty) {
+      throw ArgumentError('Master password is required');
+    }
+    final pwdBytes = Uint8List.fromList(utf8.encode(masterPassword));
+    try {
+      return await encryptPasswordBytesForRecovery(
+        pwdBytes,
+        rawRecoveryKey,
+        randomBytes: randomBytes,
+      );
+    } finally {
+      FuinCrypto.zeroize(pwdBytes);
+    }
+  }
+
+  Future<String> createAndStoreRecoveryKeyFromBytes(
+    Uint8List masterPasswordBytes, {
     Uint8List Function(int length)? randomBytes,
   }) async {
     final rawKey = generateRecoveryKey(randomBytes: randomBytes);
-    final encrypted = await encryptPasswordForRecovery(
-      masterPassword,
+    final encrypted = await encryptPasswordBytesForRecovery(
+      masterPasswordBytes,
       rawKey,
       randomBytes: randomBytes,
     );
@@ -208,6 +228,21 @@ class FuinRecoveryService {
     await _deleteIgnoringError(legacyPassKey);
 
     return rawKey;
+  }
+
+  Future<String> createAndStoreRecoveryKey(
+    String masterPassword, {
+    Uint8List Function(int length)? randomBytes,
+  }) async {
+    final pwdBytes = Uint8List.fromList(utf8.encode(masterPassword));
+    try {
+      return await createAndStoreRecoveryKeyFromBytes(
+        pwdBytes,
+        randomBytes: randomBytes,
+      );
+    } finally {
+      FuinCrypto.zeroize(pwdBytes);
+    }
   }
 
   Future<bool> hasStoredRecoveryKey() async {

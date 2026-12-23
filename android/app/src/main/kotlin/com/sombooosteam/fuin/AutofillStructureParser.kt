@@ -32,7 +32,8 @@ data class ParsedAutofillStructure(
     val totpField: ParsedAutofillField?,
     val focusedField: ParsedAutofillField?,
     val anyInputFocused: Boolean,
-    val fields: List<ParsedAutofillField>
+    val fields: List<ParsedAutofillField>,
+    val rawWebDomain: String? = null
 ) {
     val hasAuthFields: Boolean
         get() = passwordField != null || usernameField != null || totpField != null
@@ -54,7 +55,8 @@ data class CapturedAutofillCredentials(
     val username: String,
     val password: String,
     val webDomain: String?,
-    val packageName: String?
+    val packageName: String?,
+    val rawWebDomain: String? = null
 )
 
 object AutofillStructureParser {
@@ -116,7 +118,29 @@ object AutofillStructureParser {
         "io.github.forkmaintainers.iceraven",
         "app.vanadium.browser",
         "org.cromite.cromite",
-        "org.bromite.bromite"
+        "org.bromite.bromite",
+        "com.heytap.browser",
+        "com.coloros.browser",
+        "com.vivo.browser",
+        "com.sec.android.app.sbrowser.dev",
+        "com.microsoft.emmx.beta",
+        "com.microsoft.emmx.dev",
+        "com.microsoft.emmx.canary",
+        "com.opera.browser.beta",
+        "com.yandex.browser.beta",
+        "com.yandex.browser.lite",
+        "com.vivaldi.browser.snapshot",
+        "org.mozilla.firefox_nightly",
+        "org.torproject.torbrowser",
+        "org.torproject.torbrowser_alpha",
+        "com.ecosia.android",
+        "com.ucmobile.intl",
+        "net.quetta.browser",
+        "com.mycompany.app.soulbrowser",
+        "com.alohamobile.browser",
+        "com.qwant.liberty",
+        "org.ironfoxoss.ironfox",
+        "us.spotco.mulch"
     )
 
     /**
@@ -192,37 +216,72 @@ object AutofillStructureParser {
             return ParsedAutofillStructure(null, targetPackage, true, null, null, null, null, false, emptyList())
         }
 
-        var rootDomain: String? = null
-        var anyInputFocused = false
-        val parsedFields = mutableListOf<ParsedAutofillField>()
-
+        val windowResults = mutableListOf<TraversalResult>()
         val windowCount = structure.windowNodeCount
         for (w in 0 until windowCount) {
             val rootNode = structure.getWindowNodeAt(w).rootViewNode
-            val result = traverseNode(
-                node = rootNode,
-                targetPackage = targetPackage,
-                inheritedDomain = null,
-                inheritedHint = null,
-                inheritedIdEntry = null,
-                includeInvisible = includeInvisible
+            windowResults.add(
+                traverseNode(
+                    node = rootNode,
+                    targetPackage = targetPackage,
+                    inheritedDomain = null,
+                    inheritedHint = null,
+                    inheritedIdEntry = null,
+                    includeInvisible = includeInvisible
+                )
             )
-            if (rootDomain == null && result.firstDomain != null) {
-                rootDomain = result.firstDomain
+        }
+
+        // Per-window focus isolation: when a window holds focused input, ignore background/split-screen windows
+        val focusedWindows = windowResults.filter { it.anyInputFocused }
+        val activeWindows = if (focusedWindows.isNotEmpty()) listOf(focusedWindows.last()) else windowResults
+
+        var firstDomain: String? = null
+        var firstNonVirtualHostDomain: String? = null
+        var focusedBranchDomain: String? = null
+        var anyInputFocused = false
+        val distinctTopLevelDomains = mutableSetOf<String>()
+        val parsedFields = mutableListOf<ParsedAutofillField>()
+
+        for (result in activeWindows) {
+            if (firstDomain == null && result.firstDomain != null) {
+                firstDomain = result.firstDomain
+            }
+            if (firstNonVirtualHostDomain == null && result.firstNonVirtualHostDomain != null) {
+                firstNonVirtualHostDomain = result.firstNonVirtualHostDomain
             }
             if (result.anyInputFocused) {
                 anyInputFocused = true
+                if (result.focusedBranchDomain != null) {
+                    focusedBranchDomain = result.focusedBranchDomain
+                }
             }
+            distinctTopLevelDomains.addAll(result.distinctTopLevelDomains)
             parsedFields.addAll(result.fields)
+        }
+
+        val rootDomain: String? = if (anyInputFocused) {
+            focusedBranchDomain
+                ?: if (distinctTopLevelDomains.size <= 1) firstNonVirtualHostDomain else null
+        } else {
+            if (distinctTopLevelDomains.size <= 1) firstDomain else firstNonVirtualHostDomain
         }
 
         val isBrowser = isBrowserPackage(targetPackage)
 
         // Cross-origin iframe defense: inside a web browser, drop fields belonging to third-party subframes
-        // whose origin does not match the top-level page (`rootDomain`), blocking clickjacked login/TOTP theft.
-        val eligibleFields = if (isBrowser && !rootDomain.isNullOrBlank()) {
-            parsedFields.filter { field ->
-                field.webDomain.isNullOrBlank() || AutofillDomainMatcher.isDomainMatch(field.webDomain, rootDomain!!)
+        // whose origin does not match the active page (`rootDomain`), blocking clickjacked login/TOTP theft.
+        val eligibleFields = if (isBrowser) {
+            if (!rootDomain.isNullOrBlank()) {
+                parsedFields.filter { field ->
+                    if (field.webDomain.isNullOrBlank()) {
+                        distinctTopLevelDomains.size <= 1
+                    } else {
+                        AutofillDomainMatcher.isDomainMatch(field.webDomain, rootDomain)
+                    }
+                }
+            } else {
+                emptyList()
             }
         } else {
             parsedFields
@@ -296,6 +355,7 @@ object AutofillStructureParser {
             ?: totpField?.webDomain
             ?: focusedField?.webDomain
             ?: rootDomain
+        val normalizedRawDomain = rawEffectiveDomain?.let { normalizeDomain(it) }?.ifEmpty { null }
         val effectiveDomain = AutofillDomainMatcher.resolveTrustedWebDomain(targetPackage, rawEffectiveDomain)
 
         // Browser omnibox / chrome guard: if inside a web browser with NO webDomain, never autofill browser UI
@@ -309,7 +369,8 @@ object AutofillStructureParser {
                 totpField = null,
                 focusedField = null,
                 anyInputFocused = anyInputFocused,
-                fields = emptyList()
+                fields = emptyList(),
+                rawWebDomain = normalizedRawDomain
             )
         }
 
@@ -322,7 +383,8 @@ object AutofillStructureParser {
             totpField = totpField,
             focusedField = focusedField,
             anyInputFocused = anyInputFocused,
-            fields = parsedFields
+            fields = parsedFields,
+            rawWebDomain = normalizedRawDomain
         )
     }
 
@@ -335,12 +397,14 @@ object AutofillStructureParser {
         var latestUsername = ""
         var latestPassword = ""
         var latestDomain: String? = null
+        var latestRawDomain: String? = null
         var latestPackage: String? = null
 
         for (structure in contexts) {
             val parsed = parse(structure, includeInvisible = true)
             if (parsed.isBlockedPackage) continue
             if (!parsed.webDomain.isNullOrBlank()) latestDomain = parsed.webDomain
+            if (!parsed.rawWebDomain.isNullOrBlank()) latestRawDomain = parsed.rawWebDomain
             if (!parsed.packageName.isNullOrBlank()) latestPackage = parsed.packageName
 
             val uVal = parsed.usernameField?.textValue?.trim() ?: ""
@@ -358,13 +422,17 @@ object AutofillStructureParser {
             username = latestUsername,
             password = latestPassword,
             webDomain = latestDomain,
-            packageName = latestPackage
+            packageName = latestPackage,
+            rawWebDomain = latestRawDomain
         )
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
     private data class TraversalResult(
         val firstDomain: String?,
+        val firstNonVirtualHostDomain: String?,
+        val focusedBranchDomain: String?,
+        val distinctTopLevelDomains: Set<String>,
         val anyInputFocused: Boolean,
         val fields: List<ParsedAutofillField>
     )
@@ -378,27 +446,46 @@ object AutofillStructureParser {
         inheritedIdEntry: String?,
         includeInvisible: Boolean
     ): TraversalResult {
-        if (node == null) return TraversalResult(null, false, emptyList())
+        if (node == null) {
+            return TraversalResult(null, null, null, emptySet(), false, emptyList())
+        }
 
         // During onFillRequest, skip invisible/gone subtrees; during onSaveRequest, allow reading just-hidden form nodes
         if (!includeInvisible && node.visibility != View.VISIBLE) {
-            return TraversalResult(null, false, emptyList())
+            return TraversalResult(null, null, null, emptySet(), false, emptyList())
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             if (node.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS) {
-                return TraversalResult(null, false, emptyList())
+                return TraversalResult(null, null, null, emptySet(), false, emptyList())
             }
         }
 
-        val currentDomain = if (!node.webDomain.isNullOrBlank()) {
-            normalizeDomain(node.webDomain!!)
-        } else {
-            inheritedDomain
+        val isBrowser = isBrowserPackage(targetPackage)
+        val nodeOwnDomain = node.webDomain
+            ?.takeIf { it.isNotBlank() }
+            ?.let { normalizeDomain(it) }
+            ?.takeIf { it.isNotEmpty() }
+
+        // In-tree cross-origin iframe pruning: drop cross-origin subframes even if focused
+        if (isBrowser &&
+            !inheritedDomain.isNullOrBlank() &&
+            nodeOwnDomain != null &&
+            !AutofillDomainMatcher.isDomainMatch(nodeOwnDomain, inheritedDomain)
+        ) {
+            return TraversalResult(null, null, null, emptySet(), false, emptyList())
+        }
+
+        val currentDomain = nodeOwnDomain ?: inheritedDomain
+        val isVirtualHost = isVirtualHostNode(node)
+        val topLevelDomains = mutableSetOf<String>()
+        if (inheritedDomain == null && nodeOwnDomain != null) {
+            topLevelDomains.add(AutofillDomainMatcher.getRegistrableDomain(nodeOwnDomain) ?: nodeOwnDomain)
         }
 
         val isInput = node.autofillId != null && isActualInputNode(node)
         var anyInputFocused = isInput && node.isFocused
+        var focusedBranchDomain: String? = if (isInput && node.isFocused) currentDomain else null
         val fields = mutableListOf<ParsedAutofillField>()
 
         val nodeHint = node.hint?.takeIf { it.isNotBlank() }
@@ -426,6 +513,7 @@ object AutofillStructureParser {
         val passDownId = if (!isInput && nodeIdEntry != null) nodeIdEntry else inheritedIdEntry
 
         var firstFoundDomain = currentDomain
+        var firstNonVirtualHostDomain: String? = if (!isVirtualHost) nodeOwnDomain else null
         val childCount = node.childCount
         for (i in 0 until childCount) {
             val childRes = traverseNode(
@@ -439,13 +527,37 @@ object AutofillStructureParser {
             if (firstFoundDomain == null && childRes.firstDomain != null) {
                 firstFoundDomain = childRes.firstDomain
             }
+            if (!isVirtualHost && firstNonVirtualHostDomain == null && childRes.firstNonVirtualHostDomain != null) {
+                firstNonVirtualHostDomain = childRes.firstNonVirtualHostDomain
+            }
+            topLevelDomains.addAll(childRes.distinctTopLevelDomains)
             if (childRes.anyInputFocused) {
                 anyInputFocused = true
+                focusedBranchDomain = childRes.focusedBranchDomain ?: currentDomain
             }
             fields.addAll(childRes.fields)
         }
 
-        return TraversalResult(firstFoundDomain, anyInputFocused, fields)
+        return TraversalResult(
+            firstDomain = firstFoundDomain,
+            firstNonVirtualHostDomain = if (isVirtualHost) null else firstNonVirtualHostDomain,
+            focusedBranchDomain = focusedBranchDomain,
+            distinctTopLevelDomains = topLevelDomains,
+            anyInputFocused = anyInputFocused,
+            fields = fields
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun isVirtualHostNode(node: AssistStructure.ViewNode): Boolean {
+        val htmlTag = node.htmlInfo?.tag?.lowercase(Locale.ROOT) ?: ""
+        if (htmlTag.isNotEmpty()) return false
+        val className = (node.className ?: "").lowercase(Locale.ROOT)
+        return className.contains("webview") ||
+            className.contains("contentview") ||
+            className.contains("geckoview") ||
+            className.contains("flutterview") ||
+            className.contains("composeview")
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -468,14 +580,7 @@ object AutofillStructureParser {
 
         // Reject virtual-tree host views (WebView, Chromium ContentView, GeckoView, FlutterView, ComposeView)
         // which mirror the active child's IME inputType on the container view itself
-        if (htmlTag.isEmpty() && (
-            className.contains("webview") ||
-                className.contains("contentview") ||
-                className.contains("geckoview") ||
-                className.contains("flutterview") ||
-                className.contains("composeview")
-            )
-        ) {
+        if (isVirtualHostNode(node)) {
             return false
         }
 

@@ -106,32 +106,21 @@ object AutofillSecureStore {
         }
     }
 
-    private fun generateBiometricAuthKey(): SecretKey? {
+    private fun generateBiometricAuthKey(context: Context): SecretKey? {
         return try {
             val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val builder = KeyGenParameterSpec.Builder(
-                AUTH_KEYSTORE_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true)
-                .setKeySize(256)
-                .setUserAuthenticationRequired(true)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-            } else {
-                @Suppress("DEPRECATION")
-                builder.setUserAuthenticationValidityDurationSeconds(-1)
+            keyGenerator.init(FuinBiometricKeyStore.buildAuthBoundKeySpec(context, AUTH_KEYSTORE_ALIAS))
+            val key = keyGenerator.generateKey()
+            if (FuinBiometricKeyStore.inspectKeySecurityLevel(context, key) ==
+                FuinBiometricKeyStore.HardwareSecurityLevel.NONE
+            ) {
+                runCatching {
+                    KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                        .deleteEntry(AUTH_KEYSTORE_ALIAS)
+                }
+                return null
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                builder.setInvalidatedByBiometricEnrollment(true)
-            }
-
-            keyGenerator.init(builder.build())
-            keyGenerator.generateKey()
+            key
         } catch (_: Exception) {
             null
         }
@@ -143,20 +132,26 @@ object AutofillSecureStore {
      * cannot silently reset an invalidated key from AutofillAuthActivity.
      */
     @Synchronized
-    fun ensureBiometricAuthKey(): Boolean {
+    fun ensureBiometricAuthKey(context: Context): Boolean {
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val existing = (keyStore.getEntry(AUTH_KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
             if (existing != null) {
-                try {
-                    val checkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-                    checkCipher.init(Cipher.ENCRYPT_MODE, existing)
-                    return true
-                } catch (_: KeyPermanentlyInvalidatedException) {
+                if (FuinBiometricKeyStore.inspectKeySecurityLevel(context, existing) ==
+                    FuinBiometricKeyStore.HardwareSecurityLevel.NONE
+                ) {
                     keyStore.deleteEntry(AUTH_KEYSTORE_ALIAS)
+                } else {
+                    try {
+                        val checkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+                        checkCipher.init(Cipher.ENCRYPT_MODE, existing)
+                        return true
+                    } catch (_: KeyPermanentlyInvalidatedException) {
+                        keyStore.deleteEntry(AUTH_KEYSTORE_ALIAS)
+                    }
                 }
             }
-            generateBiometricAuthKey() != null
+            generateBiometricAuthKey(context) != null
         } catch (_: Exception) {
             false
         }
@@ -168,11 +163,18 @@ object AutofillSecureStore {
      * permanently invalidated by biometric enrollment changes.
      */
     @Synchronized
-    fun createBiometricAuthCipher(): Cipher? {
+    fun createBiometricAuthCipher(context: Context): Cipher? {
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val existing = (keyStore.getEntry(AUTH_KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
-            val secretKey = existing ?: generateBiometricAuthKey() ?: return null
+            val verifiedExisting = existing?.takeIf {
+                FuinBiometricKeyStore.inspectKeySecurityLevel(context, it) !=
+                    FuinBiometricKeyStore.HardwareSecurityLevel.NONE
+            }
+            if (existing != null && verifiedExisting == null) {
+                keyStore.deleteEntry(AUTH_KEYSTORE_ALIAS)
+            }
+            val secretKey = verifiedExisting ?: generateBiometricAuthKey(context) ?: return null
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
             cipher
@@ -332,7 +334,7 @@ object AutofillSecureStore {
         root.put("timeoutMs", clampedTimeout)
         root.put("entries", entriesArray)
         writeRootState(context, root)
-        ensureBiometricAuthKey()
+        ensureBiometricAuthKey(context)
     }
 
     @Synchronized
@@ -362,7 +364,7 @@ object AutofillSecureStore {
         root.put("entries", entriesArray)
         root.put("passkeys", passkeysArray)
         writeRootState(context, root)
-        ensureBiometricAuthKey()
+        ensureBiometricAuthKey(context)
     }
 
     /**
@@ -586,9 +588,15 @@ object AutofillSecureStore {
             }
         }
 
-        val updatedIds = existing?.linkedEntryIds?.toMutableSet() ?: mutableSetOf()
-        if (!linkEntryId.isNullOrBlank()) {
-            updatedIds.add(linkEntryId)
+        val isBrowser = AutofillStructureParser.isBrowserPackage(pkgLower)
+        val updatedIds = if (isBrowser) {
+            mutableSetOf()
+        } else {
+            (existing?.linkedEntryIds?.toMutableSet() ?: mutableSetOf()).also { ids ->
+                if (!linkEntryId.isNullOrBlank()) {
+                    ids.add(linkEntryId)
+                }
+            }
         }
 
         val certToStore = liveCert ?: existing?.certSha256.orEmpty()
@@ -613,7 +621,8 @@ object AutofillSecureStore {
         username: String,
         password: String,
         webDomain: String?,
-        packageName: String?
+        packageName: String?,
+        rawWebDomain: String? = webDomain
     ) {
         if (password.isBlank()) return
         if (AutofillStructureParser.isBlockedPackage(packageName)) return
@@ -625,6 +634,14 @@ object AutofillSecureStore {
         if (isBrowser && !isVerifiedBrowser) {
             // Block impostor APKs squatting known browser package IDs or unreadable browser certs
             if (AutofillDomainMatcher.isKnownBrowserCertMismatch(context, pkgLower, liveCert) || liveCert.isNullOrEmpty()) {
+                return
+            }
+        }
+        if (!isBrowser) {
+            val untrustedWebDomain = AutofillDomainMatcher.normalizeDomain(rawWebDomain)
+            if (untrustedWebDomain.isNotEmpty() &&
+                !AutofillDomainMatcher.isDomainOwnedByPackage(pkgLower, untrustedWebDomain)
+            ) {
                 return
             }
         }
@@ -765,11 +782,13 @@ object AutofillSecureStore {
             val rec = obj.optJSONObject(pkg) ?: continue
             val cert = rec.optString("certSha256", "")
             val ids = mutableSetOf<String>()
-            val idsArr = rec.optJSONArray("linkedEntryIds")
-            if (idsArr != null) {
-                for (i in 0 until idsArr.length()) {
-                    val id = idsArr.optString(i, "")
-                    if (id.isNotBlank()) ids.add(id)
+            if (!AutofillStructureParser.isBrowserPackage(pkg)) {
+                val idsArr = rec.optJSONArray("linkedEntryIds")
+                if (idsArr != null) {
+                    for (i in 0 until idsArr.length()) {
+                        val id = idsArr.optString(i, "")
+                        if (id.isNotBlank()) ids.add(id)
+                    }
                 }
             }
             if (pkg.isNotBlank() && (cert.isNotBlank() || ids.isNotEmpty())) {

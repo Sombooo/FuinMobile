@@ -104,6 +104,8 @@ class FuinVaultStorage {
     'fuin-recovery-pass',
     'fuin_fail_count',
     'fuin_lock_until',
+    'fuin_lockout_mac',
+    'fuin_lockout_hmac_key',
   ];
 
   final Directory? baseDirectory;

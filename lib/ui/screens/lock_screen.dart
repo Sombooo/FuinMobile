@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../i18n/fuin_i18n.dart';
 import '../../motion/fuin_motion.dart';
+import '../../services/native_bridge.dart';
 import '../../services/password_generator.dart';
 import '../../state/vault_controller.dart';
 import '../../theme/fuin_theme.dart';
@@ -516,12 +517,21 @@ class _LockScreenState extends State<LockScreen> {
                                               .unlockWithBiometric(
                                             promptTitle: t('bioPromptTitle'),
                                             promptSubtitle: t('bioPromptSub'),
+                                            negativeButton: t('bioNegativeBtn'),
                                           );
                                           if (!ok && mounted) {
-                                            setState(
-                                              () => _errorMsg =
-                                                  t('bioFailToast'),
-                                            );
+                                            final status = widget.controller
+                                                .lastBiometricUnlockStatus;
+                                            final msg = switch (status) {
+                                              FuinBiometricUnlockStatus
+                                                  .rebootRequired =>
+                                                t('bioRebootRequiredToast'),
+                                              FuinBiometricUnlockStatus
+                                                  .invalidated =>
+                                                t('bioInvalidatedToast'),
+                                              _ => t('bioFailToast'),
+                                            };
+                                            setState(() => _errorMsg = msg);
                                           }
                                         },
                               icon: const Icon(Icons.fingerprint, size: 22),

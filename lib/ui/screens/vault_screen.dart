@@ -1152,7 +1152,10 @@ class _VaultScreenState extends State<VaultScreen> {
                   ),
                 ),
                 subtitle: Text(
-                  t('bioSettingSub'),
+                  widget.controller.biometricEnabled &&
+                          widget.controller.biometricSecurityLevel != 'none'
+                      ? '${t('bioSettingSub')} (${widget.controller.biometricSecurityLevel == 'strongbox' ? t('bioHardwareStrongbox') : t('bioHardwareTee')})'
+                      : t('bioSettingSub'),
                   style: TextStyle(fontSize: 12, color: colors.muted),
                 ),
                 onChanged: (bool next) async {
@@ -1160,6 +1163,7 @@ class _VaultScreenState extends State<VaultScreen> {
                     next,
                     promptTitle: t('bioPromptTitle'),
                     promptSubtitle: t('bioPromptSub'),
+                    negativeButton: t('bioNegativeBtn'),
                   );
                   if (!ok && mounted) {
                     FuinToastHost.show(context, t('bioEnableFailToast'));

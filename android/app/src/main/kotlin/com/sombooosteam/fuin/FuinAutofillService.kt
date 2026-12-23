@@ -72,7 +72,7 @@ class FuinAutofillService : AutofillService() {
             val matchingEntries = AutofillDomainMatcher.findMatches(
                 context = this,
                 entries = snapshot.entries,
-                rawWebDomain = parsed.webDomain,
+                rawWebDomain = parsed.rawWebDomain ?: parsed.webDomain,
                 packageName = parsed.packageName,
                 pinnedPackages = snapshot.pinnedPackages
             )
@@ -121,6 +121,7 @@ class FuinAutofillService : AutofillService() {
                         }
                         val authIntent = createAuthIntent(
                             parsedPackage = parsed.packageName,
+                            hasWebDomain = !parsed.rawWebDomain.isNullOrBlank(),
                             usernameField = usernameField,
                             passwordField = passwordField,
                             totpField = totpField,
@@ -162,6 +163,7 @@ class FuinAutofillService : AutofillService() {
                     } else {
                         val pickerIntent = createAuthIntent(
                             parsedPackage = parsed.packageName,
+                            hasWebDomain = !parsed.rawWebDomain.isNullOrBlank(),
                             usernameField = usernameField,
                             passwordField = passwordField,
                             totpField = totpField,
@@ -225,7 +227,8 @@ class FuinAutofillService : AutofillService() {
                         username = captured.username,
                         password = captured.password,
                         webDomain = captured.webDomain,
-                        packageName = captured.packageName
+                        packageName = captured.packageName,
+                        rawWebDomain = captured.rawWebDomain
                     )
                 }
             }
@@ -286,6 +289,7 @@ class FuinAutofillService : AutofillService() {
 
     private fun createAuthIntent(
         parsedPackage: String?,
+        hasWebDomain: Boolean,
         usernameField: ParsedAutofillField?,
         passwordField: ParsedAutofillField?,
         totpField: ParsedAutofillField?,
@@ -293,6 +297,7 @@ class FuinAutofillService : AutofillService() {
     ): Intent {
         return Intent(this, AutofillAuthActivity::class.java).apply {
             parsedPackage?.let { putExtra(AutofillAuthActivity.EXTRA_TARGET_PACKAGE, it) }
+            putExtra(AutofillAuthActivity.EXTRA_HAS_WEB_DOMAIN, hasWebDomain)
             usernameField?.let { putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, it.autofillId) }
             passwordField?.let { putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, it.autofillId) }
             totpField?.let { putExtra(AutofillAuthActivity.EXTRA_TOTP_ID, it.autofillId) }

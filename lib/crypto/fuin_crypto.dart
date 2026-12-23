@@ -27,6 +27,7 @@ class FuinCrypto {
   static final Random _secureRandom = Random.secure();
   static final AesGcm _aesGcm = AesGcm.with256bits();
   static final Sha256 _sha256 = Sha256();
+  static final Hmac _hmacSha256 = Hmac.sha256();
 
   static Uint8List randomBytes(int length) {
     final out = Uint8List(length);
@@ -81,9 +82,20 @@ class FuinCrypto {
     return bytesToHex(digest.bytes);
   }
 
-  static Future<String> encryptLocalVault(
+  static Future<Uint8List> hmacSha256(
+    Uint8List key,
+    List<int> message,
+  ) async {
+    final mac = await _hmacSha256.calculateMac(
+      message,
+      secretKey: SecretKey(key),
+    );
+    return Uint8List.fromList(mac.bytes);
+  }
+
+  static Future<String> encryptLocalVaultBytes(
     String vaultJsonString,
-    String password,
+    Uint8List passwordBytes,
   ) async {
     final salt = randomBytes(saltBytes);
     final iv = randomBytes(ivBytes);
@@ -91,8 +103,8 @@ class FuinCrypto {
     Uint8List? plainBytes;
 
     try {
-      localKey = await FuinArgon2.deriveKey(
-        password,
+      localKey = await FuinArgon2.deriveKeyRaw(
+        passwordBytes,
         salt,
         FuinArgon2Params.mobileLocal,
       );
@@ -120,9 +132,21 @@ class FuinCrypto {
     }
   }
 
-  static Future<String> decryptPacketWithParams(
-    String b64Packet,
+  static Future<String> encryptLocalVault(
+    String vaultJsonString,
     String password,
+  ) async {
+    final pwdBytes = Uint8List.fromList(utf8.encode(password));
+    try {
+      return await encryptLocalVaultBytes(vaultJsonString, pwdBytes);
+    } finally {
+      zeroize(pwdBytes);
+    }
+  }
+
+  static Future<String> decryptPacketWithParamsBytes(
+    String b64Packet,
+    Uint8List passwordBytes,
     FuinArgon2Params params,
   ) async {
     if (b64Packet.length < 80 || b64Packet.length > maxBackupB64Length) {
@@ -144,7 +168,7 @@ class FuinCrypto {
       final tag = Uint8List.sublistView(payload, saltBytes + ivBytes, headerBytes);
       final ciphertext = Uint8List.sublistView(payload, headerBytes);
 
-      localKey = await FuinArgon2.deriveKey(password, salt, params);
+      localKey = await FuinArgon2.deriveKeyRaw(passwordBytes, salt, params);
 
       final secretBox = SecretBox(
         ciphertext,
@@ -162,6 +186,33 @@ class FuinCrypto {
       zeroize(payload);
       zeroize(decryptedBytes);
     }
+  }
+
+  static Future<String> decryptPacketWithParams(
+    String b64Packet,
+    String password,
+    FuinArgon2Params params,
+  ) async {
+    final pwdBytes = Uint8List.fromList(utf8.encode(password));
+    try {
+      return await decryptPacketWithParamsBytes(b64Packet, pwdBytes, params);
+    } finally {
+      zeroize(pwdBytes);
+    }
+  }
+
+  static Future<String> decryptLocalVaultBytes(
+    String b64Packet,
+    Uint8List passwordBytes,
+  ) {
+    if (b64Packet.length > maxLocalVaultB64Length) {
+      throw const FormatException('Invalid local vault packet size');
+    }
+    return decryptPacketWithParamsBytes(
+      b64Packet,
+      passwordBytes,
+      FuinArgon2Params.mobileLocal,
+    );
   }
 
   static Future<String> decryptLocalVault(String b64Packet, String password) {
@@ -205,11 +256,12 @@ class FuinCrypto {
     return FuinBackupEnvelope(ciphertext: ciphertext, kdf: kdf);
   }
 
-  static Future<String> encryptFuinBackupEnvelope(
+  static Future<String> encryptFuinBackupEnvelopeBytes(
     String vaultJsonString,
-    String password,
+    Uint8List passwordBytes,
   ) async {
-    final ciphertext = await encryptLocalVault(vaultJsonString, password);
+    final ciphertext =
+        await encryptLocalVaultBytes(vaultJsonString, passwordBytes);
     const encoder = JsonEncoder.withIndent('  ');
     return encoder.convert(<String, dynamic>{
       'format': 'fuin-encrypted-backup',
@@ -218,6 +270,18 @@ class FuinCrypto {
       'exportedAt': DateTime.now().millisecondsSinceEpoch,
       'ciphertext': ciphertext,
     });
+  }
+
+  static Future<String> encryptFuinBackupEnvelope(
+    String vaultJsonString,
+    String password,
+  ) async {
+    final pwdBytes = Uint8List.fromList(utf8.encode(password));
+    try {
+      return await encryptFuinBackupEnvelopeBytes(vaultJsonString, pwdBytes);
+    } finally {
+      zeroize(pwdBytes);
+    }
   }
 
   static Future<String> decryptFuinBackup(

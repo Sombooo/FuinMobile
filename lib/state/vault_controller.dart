@@ -45,9 +45,16 @@ class FuinVaultController extends ChangeNotifier {
     FuinLanSyncService? lanSync,
     this.themeController,
     this.i18nController,
+    DateTime Function()? clock,
+    bool Function()? isNativeModalActive,
+    FuinBiometricBridge? biometricBridge,
   })  : _secretStore = secretStore ?? FlutterSecureSecretStore(),
         _session = session ?? FuinSessionSecurity(),
-        _clipboard = clipboard ?? FuinClipboardService() {
+        _clipboard = clipboard ?? FuinClipboardService(),
+        _clock = clock ?? DateTime.now,
+        _isNativeModalActive =
+            isNativeModalActive ?? (() => FuinNativeBridge.isNativeModalActive),
+        _biometricBridge = biometricBridge ?? const NativeFuinBiometricBridge() {
     _storage = storage ?? FuinVaultStorage(secretStore: _secretStore);
     _recovery =
         recoveryService ?? FuinRecoveryService(secretStore: _secretStore);
@@ -59,12 +66,18 @@ class FuinVaultController extends ChangeNotifier {
   static const String _autoLockPrefKey = 'fuin-lock-timeout';
   static const String _failCountKey = 'fuin_fail_count';
   static const String _lockUntilKey = 'fuin_lock_until';
+  static const String _lockoutMacKey = 'fuin_lockout_mac';
+  static const String _lockoutSecretKey = 'fuin_lockout_hmac_key';
   static const String _bioEnabledKey = 'fuin_bio_enabled';
   static const String _bioSecretKey = 'fuin_bio_secret';
+  static const List<int> _backoffSeconds = <int>[5, 15, 30, 60, 120, 300];
 
   final FuinSecretStore _secretStore;
   final FuinSessionSecurity _session;
   final FuinClipboardService _clipboard;
+  final DateTime Function() _clock;
+  final bool Function() _isNativeModalActive;
+  final FuinBiometricBridge _biometricBridge;
   late final FuinVaultStorage _storage;
   late final FuinRecoveryService _recovery;
   late final FuinLanSyncService _lanSync;
@@ -78,6 +91,10 @@ class FuinVaultController extends ChangeNotifier {
   bool _hasRecoveryKey = false;
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
+  String _biometricSecurityLevel = 'none';
+  bool _biometricRebootRequired = false;
+  FuinBiometricUnlockStatus _lastBiometricUnlockStatus =
+      FuinBiometricUnlockStatus.ok;
   bool _autofillEnabled = false;
   bool _passkeyEnabled = false;
   LanPairingInfo? _pairedDevice;
@@ -86,9 +103,12 @@ class FuinVaultController extends ChangeNotifier {
   int _failCount = 0;
   int _lockUntilMs = 0;
   DateTime? _backgroundedAt;
+  Timer? _bgAutoLockTimer;
   Timer? _lockoutTimer;
+  int _activeCriticalOps = 0;
+  bool _pendingDeferredLock = false;
 
-  String? _masterPassword;
+  Uint8List? _masterPasswordBytes;
   List<String> _categories = const <String>[];
   List<VaultEntry> _entries = const <VaultEntry>[];
   VaultHealthMetrics _healthMetrics = const VaultHealthMetrics(
@@ -107,6 +127,10 @@ class FuinVaultController extends ChangeNotifier {
   bool get hasRecoveryKey => _hasRecoveryKey;
   bool get biometricAvailable => _biometricAvailable;
   bool get biometricEnabled => _biometricEnabled;
+  String get biometricSecurityLevel => _biometricSecurityLevel;
+  bool get biometricRebootRequired => _biometricRebootRequired;
+  FuinBiometricUnlockStatus get lastBiometricUnlockStatus =>
+      _lastBiometricUnlockStatus;
   bool get autofillEnabled => _autofillEnabled;
   bool get passkeyEnabled => _passkeyEnabled;
   LanPairingInfo? get pairedDevice => _pairedDevice;
@@ -118,9 +142,30 @@ class FuinVaultController extends ChangeNotifier {
   FuinClipboardService get clipboard => _clipboard;
   FuinLanSyncService get lanSync => _lanSync;
 
+  bool get _hasMasterPassword =>
+      _masterPasswordBytes != null && _masterPasswordBytes!.isNotEmpty;
+
+  @visibleForTesting
+  bool get hasMasterPasswordInMemory => _hasMasterPassword;
+
+  void _setMasterPasswordFromString(String password) {
+    _clearMasterPassword();
+    _masterPasswordBytes = Uint8List.fromList(utf8.encode(password));
+  }
+
+  void _setMasterPasswordBytes(Uint8List passwordBytes) {
+    _clearMasterPassword();
+    _masterPasswordBytes = Uint8List.fromList(passwordBytes);
+  }
+
+  void _clearMasterPassword() {
+    FuinCrypto.zeroize(_masterPasswordBytes);
+    _masterPasswordBytes = null;
+  }
+
   int get lockoutSecondsRemaining {
     if (_lockUntilMs <= 0) return 0;
-    final diff = _lockUntilMs - DateTime.now().millisecondsSinceEpoch;
+    final diff = _lockUntilMs - _clock().millisecondsSinceEpoch;
     return diff > 0 ? (diff / 1000).ceil() : 0;
   }
 
@@ -158,16 +203,58 @@ class FuinVaultController extends ChangeNotifier {
       }
 
       final failStr = await _secretStore.read(_failCountKey);
-      _failCount = int.tryParse(failStr ?? '') ?? 0;
-
       final lockStr = await _secretStore.read(_lockUntilKey);
-      _lockUntilMs = int.tryParse(lockStr ?? '') ?? 0;
+      final macStr = await _secretStore.read(_lockoutMacKey);
+      final parsedFail = int.tryParse(failStr ?? '') ?? 0;
+      final parsedLock = int.tryParse(lockStr ?? '') ?? 0;
+
+      if (failStr != null || lockStr != null || macStr != null) {
+        final keyHex = await _secretStore.read(_lockoutSecretKey);
+        var verified = false;
+        if (keyHex != null &&
+            keyHex.length == 64 &&
+            macStr != null &&
+            macStr.length == 64 &&
+            parsedFail >= 0 &&
+            parsedLock >= 0) {
+          Uint8List? keyBytes;
+          Uint8List? expectedMac;
+          Uint8List? actualMac;
+          try {
+            keyBytes = FuinCrypto.hexToBytes(keyHex);
+            expectedMac = await FuinCrypto.hmacSha256(
+              keyBytes,
+              utf8.encode('fuin-lockout-v1:$parsedFail:$parsedLock'),
+            );
+            actualMac = FuinCrypto.hexToBytes(macStr);
+            verified = FuinCrypto.constantTimeEquals(expectedMac, actualMac);
+          } catch (_) {
+            verified = false;
+          } finally {
+            FuinCrypto.zeroize(keyBytes);
+            FuinCrypto.zeroize(expectedMac);
+            FuinCrypto.zeroize(actualMac);
+          }
+        }
+        if (verified) {
+          _failCount = parsedFail;
+          _lockUntilMs = parsedLock;
+        } else {
+          _failCount = math.max(parsedFail, 8);
+          _lockUntilMs = _clock().millisecondsSinceEpoch + 300 * 1000;
+          await _persistSignedLockout();
+        }
+      } else {
+        _failCount = 0;
+        _lockUntilMs = 0;
+      }
       _scheduleLockoutTickIfNeeded();
 
-      final bioFlag = await _secretStore.read(_bioEnabledKey);
-      final bioSecret = await _secretStore.read(_bioSecretKey);
-      _biometricEnabled =
-          bioFlag == '1' && bioSecret != null && bioSecret.isNotEmpty;
+      // Scrub legacy plaintext biometric secrets from FlutterSecureStorage
+      try {
+        await _secretStore.delete(_bioEnabledKey);
+        await _secretStore.delete(_bioSecretKey);
+      } catch (_) {}
 
       final vaultContent = await _storage.loadVault();
       _hasVault = vaultContent != null && vaultContent.isNotEmpty;
@@ -181,7 +268,11 @@ class FuinVaultController extends ChangeNotifier {
 
   Future<void> refreshPlatformStatus({bool notify = true}) async {
     try {
-      _biometricAvailable = await FuinNativeBridge.isBiometricAvailable();
+      final bioStatus = await _biometricBridge.getStatus();
+      _biometricAvailable = bioStatus.available;
+      _biometricEnabled = bioStatus.enrolled;
+      _biometricSecurityLevel = bioStatus.securityLevel;
+      _biometricRebootRequired = bioStatus.rebootRequired;
       _autofillEnabled = await FuinNativeBridge.isAutofillEnabled();
       _passkeyEnabled = await FuinNativeBridge.isPasskeyProviderEnabled();
       if (_biometricAvailable) {
@@ -248,40 +339,43 @@ class FuinVaultController extends ChangeNotifier {
     bool enable, {
     required String promptTitle,
     required String promptSubtitle,
+    String negativeButton = 'Cancel',
   }) async {
     if (!enable) {
-      _biometricEnabled = false;
+      await _biometricBridge.clearSecret();
       try {
         await _secretStore.delete(_bioEnabledKey);
         await _secretStore.delete(_bioSecretKey);
       } catch (_) {}
+      _biometricEnabled = false;
+      _biometricSecurityLevel = 'none';
+      _biometricRebootRequired = false;
       notifyListeners();
       return true;
     }
 
-    final pw = _masterPassword;
-    if (pw == null || pw.isEmpty || !_biometricAvailable) return false;
+    final pwBytes = _masterPasswordBytes;
+    if (pwBytes == null || pwBytes.isEmpty || !_biometricAvailable) return false;
 
-    final authed = await FuinNativeBridge.authenticateBiometric(
+    final res = await _biometricBridge.enrollSecret(
       title: promptTitle,
       subtitle: promptSubtitle,
+      negativeButton: negativeButton,
+      secretBytes: pwBytes,
     );
-    if (!authed) return false;
+    if (!res.ok) return false;
 
-    try {
-      await _secretStore.write(_bioEnabledKey, '1');
-      await _secretStore.write(_bioSecretKey, pw);
-      _biometricEnabled = true;
-      notifyListeners();
-      return true;
-    } catch (_) {
-      return false;
-    }
+    _biometricEnabled = true;
+    _biometricSecurityLevel = res.securityLevel;
+    _biometricRebootRequired = false;
+    notifyListeners();
+    return true;
   }
 
   Future<bool> unlockWithBiometric({
     required String promptTitle,
     required String promptSubtitle,
+    String negativeButton = 'Cancel',
   }) async {
     if (_busy ||
         lockoutSecondsRemaining > 0 ||
@@ -289,19 +383,38 @@ class FuinVaultController extends ChangeNotifier {
         !_biometricEnabled) {
       return false;
     }
-    final storedPw = await _secretStore.read(_bioSecretKey);
-    if (storedPw == null || storedPw.isEmpty) {
-      _biometricEnabled = false;
+
+    final res = await _biometricBridge.unlockSecret(
+      title: promptTitle,
+      subtitle: promptSubtitle,
+      negativeButton: negativeButton,
+    );
+    _lastBiometricUnlockStatus = res.status;
+
+    if (res.status == FuinBiometricUnlockStatus.rebootRequired) {
+      _biometricRebootRequired = true;
       notifyListeners();
       return false;
     }
+    if (res.status == FuinBiometricUnlockStatus.invalidated) {
+      _biometricEnabled = false;
+      _biometricSecurityLevel = 'none';
+      _biometricRebootRequired = false;
+      notifyListeners();
+      return false;
+    }
+    final secretBytes = res.secretBytes;
+    if (res.status != FuinBiometricUnlockStatus.ok ||
+        secretBytes == null ||
+        secretBytes.isEmpty) {
+      return false;
+    }
 
-    final authed = await FuinNativeBridge.authenticateBiometric(
-      title: promptTitle,
-      subtitle: promptSubtitle,
-    );
-    if (!authed) return false;
-    return unlockVault(storedPw);
+    try {
+      return await unlockVaultBytes(secretBytes, isManualPasswordEntry: false);
+    } finally {
+      FuinCrypto.zeroize(secretBytes);
+    }
   }
 
   Future<String> createVault(String masterPassword) async {
@@ -320,12 +433,14 @@ class FuinVaultController extends ChangeNotifier {
           await _recovery.createAndStoreRecoveryKey(masterPassword);
 
       _session.initSessionKey();
-      _masterPassword = masterPassword;
+      _setMasterPasswordFromString(masterPassword);
       _categories = const <String>[];
       _entries = const <VaultEntry>[];
       _hasVault = true;
       _hasRecoveryKey = true;
+      _biometricRebootRequired = false;
       _mode = FuinAppMode.vault;
+      unawaited(_biometricBridge.markManualUnlock());
       await _resetLockout();
       await _recomputeHealth();
       return recoveryKey;
@@ -336,6 +451,18 @@ class FuinVaultController extends ChangeNotifier {
   }
 
   Future<bool> unlockVault(String masterPassword) async {
+    final pwdBytes = Uint8List.fromList(utf8.encode(masterPassword));
+    try {
+      return await unlockVaultBytes(pwdBytes, isManualPasswordEntry: true);
+    } finally {
+      FuinCrypto.zeroize(pwdBytes);
+    }
+  }
+
+  Future<bool> unlockVaultBytes(
+    Uint8List passwordBytes, {
+    bool isManualPasswordEntry = false,
+  }) async {
     if (_busy || lockoutSecondsRemaining > 0) return false;
     _busy = true;
     notifyListeners();
@@ -348,7 +475,7 @@ class FuinVaultController extends ChangeNotifier {
       }
 
       final jsonStr =
-          await FuinCrypto.decryptLocalVault(b64, masterPassword);
+          await FuinCrypto.decryptLocalVaultBytes(b64, passwordBytes);
       final parsed = jsonDecode(jsonStr);
       if (parsed is! Map) {
         throw const FormatException('Invalid vault JSON');
@@ -371,12 +498,16 @@ class FuinVaultController extends ChangeNotifier {
         plainEntries.map((e) => e.toMap()).toList(),
       );
 
-      _masterPassword = masterPassword;
+      _setMasterPasswordBytes(passwordBytes);
       _categories = vaultData.categories;
       _entries = protectedMaps.map(VaultEntry.fromMap).toList();
       _hasVault = true;
       _hasRecoveryKey = await _recovery.hasStoredRecoveryKey();
       _mode = FuinAppMode.vault;
+      if (isManualPasswordEntry) {
+        _biometricRebootRequired = false;
+        unawaited(_biometricBridge.markManualUnlock());
+      }
       await _resetLockout();
       await _recomputeHealth();
 
@@ -519,19 +650,50 @@ class FuinVaultController extends ChangeNotifier {
     }
   }
 
+  Future<Uint8List> _getOrCreateLockoutHmacKey() async {
+    final existing = await _secretStore.read(_lockoutSecretKey);
+    if (existing != null && existing.length == 64) {
+      try {
+        return FuinCrypto.hexToBytes(existing);
+      } catch (_) {}
+    }
+    final generated = FuinCrypto.randomBytes(32);
+    await _secretStore.write(
+      _lockoutSecretKey,
+      FuinCrypto.bytesToHex(generated),
+    );
+    return generated;
+  }
+
+  Future<void> _persistSignedLockout() async {
+    Uint8List? key;
+    Uint8List? mac;
+    try {
+      key = await _getOrCreateLockoutHmacKey();
+      mac = await FuinCrypto.hmacSha256(
+        key,
+        utf8.encode('fuin-lockout-v1:$_failCount:$_lockUntilMs'),
+      );
+      await _secretStore.write(_failCountKey, _failCount.toString());
+      await _secretStore.write(_lockUntilKey, _lockUntilMs.toString());
+      await _secretStore.write(_lockoutMacKey, FuinCrypto.bytesToHex(mac));
+    } finally {
+      FuinCrypto.zeroize(key);
+      FuinCrypto.zeroize(mac);
+    }
+  }
+
   Future<void> _recordFailedUnlock() async {
     _failCount += 1;
+    if (_failCount >= 3) {
+      final idx = math.min(_failCount - 3, _backoffSeconds.length - 1);
+      final waitSec = _backoffSeconds[idx];
+      _lockUntilMs = _clock().millisecondsSinceEpoch + waitSec * 1000;
+    }
     try {
-      await _secretStore.write(_failCountKey, _failCount.toString());
+      await _persistSignedLockout();
     } catch (_) {}
-
-    if (_failCount >= 5) {
-      final step = math.min(_failCount - 5, 4);
-      final waitSec = math.min(30 * (1 << step), 300);
-      _lockUntilMs = DateTime.now().millisecondsSinceEpoch + waitSec * 1000;
-      try {
-        await _secretStore.write(_lockUntilKey, _lockUntilMs.toString());
-      } catch (_) {}
+    if (_lockUntilMs > 0) {
       _scheduleLockoutTickIfNeeded();
     }
   }
@@ -544,14 +706,60 @@ class FuinVaultController extends ChangeNotifier {
     try {
       await _secretStore.delete(_failCountKey);
       await _secretStore.delete(_lockUntilKey);
+      await _secretStore.delete(_lockoutMacKey);
     } catch (_) {}
   }
 
+  Future<T> _runCriticalOp<T>(Future<T> Function() action) async {
+    _activeCriticalOps += 1;
+    try {
+      return await action();
+    } finally {
+      _activeCriticalOps = math.max(0, _activeCriticalOps - 1);
+      if (_activeCriticalOps == 0 &&
+          _pendingDeferredLock &&
+          _mode == FuinAppMode.vault) {
+        _pendingDeferredLock = false;
+        lock();
+      }
+    }
+  }
+
+  @visibleForTesting
+  Future<T> runCriticalOpForTest<T>(Future<T> Function() action) =>
+      _runCriticalOp(action);
+
+  void _lockOrDefer() {
+    if (_mode != FuinAppMode.vault) return;
+    if (_activeCriticalOps > 0) {
+      _pendingDeferredLock = true;
+      return;
+    }
+    lock();
+  }
+
+  void _armBackgroundAutoLockTimer() {
+    if (_autoLockMinutes <= 0 || _bgAutoLockTimer != null) return;
+    _bgAutoLockTimer = Timer(Duration(minutes: _autoLockMinutes), () {
+      _bgAutoLockTimer = null;
+      if (_mode == FuinAppMode.vault && _backgroundedAt != null) {
+        _lockOrDefer();
+      }
+    });
+  }
+
+  void _cancelBackgroundAutoLockTimer() {
+    _bgAutoLockTimer?.cancel();
+    _bgAutoLockTimer = null;
+  }
+
   void lock() {
+    _cancelBackgroundAutoLockTimer();
+    _pendingDeferredLock = false;
     _session.clearSessionKey();
     unawaited(_clipboard.clearNow());
     unawaited(FuinNativeBridge.lockAutofillSession());
-    _masterPassword = null;
+    _clearMasterPassword();
     _categories = const <String>[];
     _entries = const <VaultEntry>[];
     _mode = FuinAppMode.lock;
@@ -559,22 +767,40 @@ class FuinVaultController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void handleScreenOff() {
+    if (_mode != FuinAppMode.vault) return;
+    _backgroundedAt ??= _clock();
+    if (_autoLockMinutes == 0) {
+      _lockOrDefer();
+    } else {
+      _armBackgroundAutoLockTimer();
+    }
+  }
+
   void handleAppLifecycle(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      _backgroundedAt ??= DateTime.now();
+      if (_mode != FuinAppMode.vault) return;
+      if (_isNativeModalActive()) return;
+      _backgroundedAt ??= _clock();
+      if (_autoLockMinutes == 0) {
+        _lockOrDefer();
+      } else {
+        _armBackgroundAutoLockTimer();
+      }
       return;
     }
     if (state == AppLifecycleState.resumed) {
+      _cancelBackgroundAutoLockTimer();
       unawaited(FuinNativeBridge.clearClipboardIfExpired());
       unawaited(refreshPlatformStatus());
       final bg = _backgroundedAt;
       _backgroundedAt = null;
       if (bg != null && _mode == FuinAppMode.vault) {
-        final elapsed = DateTime.now().difference(bg);
+        final elapsed = _clock().difference(bg);
         if (_autoLockMinutes == 0 ||
             elapsed >= Duration(minutes: _autoLockMinutes)) {
-          lock();
+          _lockOrDefer();
         } else {
           unawaited(_consumePendingSavesWhileUnlocked());
         }
@@ -583,7 +809,7 @@ class FuinVaultController extends ChangeNotifier {
   }
 
   Future<void> _consumePendingSavesWhileUnlocked() async {
-    if (!_session.isSessionActive || _masterPassword == null) return;
+    if (!_session.isSessionActive || !_hasMasterPassword) return;
     try {
       final pending = await FuinNativeBridge.peekPendingSaves();
       if (pending.isEmpty) return;
@@ -613,12 +839,14 @@ class FuinVaultController extends ChangeNotifier {
   }
 
   Future<bool> verifyCurrentPassword(String candidate) async {
-    final current = _masterPassword;
+    final current = _masterPasswordBytes;
     if (current == null || current.isEmpty) return false;
-    return FuinCrypto.constantTimeEquals(
-      utf8.encode(candidate),
-      utf8.encode(current),
-    );
+    final candidateBytes = Uint8List.fromList(utf8.encode(candidate));
+    try {
+      return FuinCrypto.constantTimeEquals(candidateBytes, current);
+    } finally {
+      FuinCrypto.zeroize(candidateBytes);
+    }
   }
 
   Future<void> _recomputeHealth() async {
@@ -749,32 +977,36 @@ class FuinVaultController extends ChangeNotifier {
 
   /// Performs two-way encrypted LAN P2P sync (`performLanSync` + `mergeVaultEntries`),
   /// re-protects entries in the active session, and saves atomically.
-  Future<SyncMergeStats> syncWithDesktopLan() async {
-    final pw = _masterPassword;
-    if (pw == null || pw.isEmpty || !_session.isSessionActive) {
-      throw const LanSyncException('Senkronizasyon için kasanın kilidi açık olmalıdır.');
-    }
+  Future<SyncMergeStats> syncWithDesktopLan() {
+    return _runCriticalOp(() async {
+      if (!_hasMasterPassword || !_session.isSessionActive) {
+        throw const LanSyncException(
+          'Senkronizasyon için kasanın kilidi açık olmalıdır.',
+        );
+      }
 
-    final plainMaps = await _session.unprotectEntries(
-      _entries.map((e) => e.toMap()).toList(),
-    );
-    final response = await _lanSync.performLanSync(plainMaps);
-    final merged = SyncMergeEngine.mergeVaultEntries(
-      plainMaps,
-      response.entries,
-      preferRemoteId: true,
-    );
+      final plainMaps = await _session.unprotectEntries(
+        _entries.map((e) => e.toMap()).toList(),
+      );
+      final response = await _lanSync.performLanSync(plainMaps);
+      final merged = SyncMergeEngine.mergeVaultEntries(
+        plainMaps,
+        response.entries,
+        preferRemoteId: true,
+      );
 
-    final protectedMaps = await _session.protectEntries(merged.mergedEntries);
-    final nextEntries = protectedMaps.map(VaultEntry.fromMap).toList();
-    final savedOk = await _commitEntriesOptimistic(nextEntries);
-    if (!savedOk) {
-      throw const LanSyncException('Birleştirilen kasa diske yazılamadı.');
-    }
+      final protectedMaps =
+          await _session.protectEntries(merged.mergedEntries);
+      final nextEntries = protectedMaps.map(VaultEntry.fromMap).toList();
+      final savedOk = await _commitEntriesOptimistic(nextEntries);
+      if (!savedOk) {
+        throw const LanSyncException('Birleştirilen kasa diske yazılamadı.');
+      }
 
-    _pairedDevice = await _lanSync.getPairingInfo();
-    notifyListeners();
-    return merged.stats;
+      _pairedDevice = await _lanSync.getPairingInfo();
+      notifyListeners();
+      return merged.stats;
+    });
   }
 
   Future<void> unpairDesktop() async {
@@ -785,20 +1017,22 @@ class FuinVaultController extends ChangeNotifier {
 
   // ── Phase 3: Backup Export & Multi-format Import ──
 
-  Future<String> buildEncryptedBackupPayload() async {
-    final pw = _masterPassword;
-    if (pw == null || pw.isEmpty || !_session.isSessionActive) {
-      throw StateError('Vault locked');
-    }
-    final plainMaps = await _session.unprotectEntries(
-      _entries.map((e) => e.toMap()).toList(),
-    );
-    final vaultJson = jsonEncode(<String, dynamic>{
-      'type': 'fuin/vault',
-      'categories': _categories,
-      'entries': plainMaps,
+  Future<String> buildEncryptedBackupPayload() {
+    return _runCriticalOp(() async {
+      final pwBytes = _masterPasswordBytes;
+      if (pwBytes == null || pwBytes.isEmpty || !_session.isSessionActive) {
+        throw StateError('Vault locked');
+      }
+      final plainMaps = await _session.unprotectEntries(
+        _entries.map((e) => e.toMap()).toList(),
+      );
+      final vaultJson = jsonEncode(<String, dynamic>{
+        'type': 'fuin/vault',
+        'categories': _categories,
+        'entries': plainMaps,
+      });
+      return FuinCrypto.encryptFuinBackupEnvelopeBytes(vaultJson, pwBytes);
     });
-    return FuinCrypto.encryptFuinBackupEnvelope(vaultJson, pw);
   }
 
   Future<bool> exportEncryptedBackup() async {
@@ -816,20 +1050,22 @@ class FuinVaultController extends ChangeNotifier {
     String kdbxPassword, {
     int memoryBytes = 64 * 1024 * 1024,
     int iterations = 3,
-  }) async {
-    if (!_session.isSessionActive) {
-      throw StateError('Vault locked');
-    }
-    final plainMaps = await _session.unprotectEntries(
-      _entries.map((e) => e.toMap()).toList(),
-    );
-    final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
-    return KdbxService.exportKdbx4(
-      plainEntries,
-      kdbxPassword,
-      memoryBytes: memoryBytes,
-      iterations: iterations,
-    );
+  }) {
+    return _runCriticalOp(() async {
+      if (!_session.isSessionActive) {
+        throw StateError('Vault locked');
+      }
+      final plainMaps = await _session.unprotectEntries(
+        _entries.map((e) => e.toMap()).toList(),
+      );
+      final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
+      return KdbxService.exportKdbx4(
+        plainEntries,
+        kdbxPassword,
+        memoryBytes: memoryBytes,
+        iterations: iterations,
+      );
+    });
   }
 
   Future<bool> exportKdbxBackup({required String password}) async {
@@ -846,129 +1082,140 @@ class FuinVaultController extends ChangeNotifier {
   Future<VaultImportSummary> importKdbxBackup({
     required Uint8List bytes,
     required String password,
-  }) async {
-    if (!_session.isSessionActive) {
-      throw const VaultImportException('Kasa kilitli.');
-    }
-    if (password.isEmpty) {
-      throw const VaultImportException('KeePass (.kdbx) parolası gerekli.');
-    }
-
-    final plainMaps = await _session.unprotectEntries(
-      _entries.map((e) => e.toMap()).toList(),
-    );
-    final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
-    final candidates = await KdbxService.importKdbx4(bytes, password);
-
-    final seen = <String>{
-      for (final e in plainEntries)
-        if (!e.isDeleted)
-          '${e.type}||${e.site.trim().toLowerCase()}||${e.username.trim().toLowerCase()}||${e.password}',
-    };
-
-    final added = <VaultEntry>[];
-    var skipped = 0;
-    for (final c in candidates) {
-      final sig =
-          '${c.type}||${c.site.trim().toLowerCase()}||${c.username.trim().toLowerCase()}||${c.password}';
-      if (seen.add(sig)) {
-        added.add(c);
-      } else {
-        skipped++;
+  }) {
+    return _runCriticalOp(() async {
+      if (!_session.isSessionActive) {
+        throw const VaultImportException('Kasa kilitli.');
       }
-    }
-
-    if (added.isNotEmpty) {
-      final combined = <VaultEntry>[...added, ...plainEntries];
-      final protectedMaps = await _session.protectEntries(
-        combined.map((e) => e.toMap()).toList(),
-      );
-      final ok = await _commitEntriesOptimistic(
-        protectedMaps.map(VaultEntry.fromMap).toList(),
-      );
-      if (!ok) {
-        throw const VaultImportException('İçe aktarılan veriler kaydedilemedi.');
+      if (password.isEmpty) {
+        throw const VaultImportException('KeePass (.kdbx) parolası gerekli.');
       }
-    }
 
-    return VaultImportSummary(
-      format: 'kdbx4',
-      importedCount: added.length,
-      skippedCount: skipped,
-    );
+      final plainMaps = await _session.unprotectEntries(
+        _entries.map((e) => e.toMap()).toList(),
+      );
+      final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
+      final candidates = await KdbxService.importKdbx4(bytes, password);
+
+      final seen = <String>{
+        for (final e in plainEntries)
+          if (!e.isDeleted)
+            '${e.type}||${e.site.trim().toLowerCase()}||${e.username.trim().toLowerCase()}||${e.password}',
+      };
+
+      final added = <VaultEntry>[];
+      var skipped = 0;
+      for (final c in candidates) {
+        final sig =
+            '${c.type}||${c.site.trim().toLowerCase()}||${c.username.trim().toLowerCase()}||${c.password}';
+        if (seen.add(sig)) {
+          added.add(c);
+        } else {
+          skipped++;
+        }
+      }
+
+      if (added.isNotEmpty) {
+        final combined = <VaultEntry>[...added, ...plainEntries];
+        final protectedMaps = await _session.protectEntries(
+          combined.map((e) => e.toMap()).toList(),
+        );
+        final ok = await _commitEntriesOptimistic(
+          protectedMaps.map(VaultEntry.fromMap).toList(),
+        );
+        if (!ok) {
+          throw const VaultImportException(
+            'İçe aktarılan veriler kaydedilemedi.',
+          );
+        }
+      }
+
+      return VaultImportSummary(
+        format: 'kdbx4',
+        importedCount: added.length,
+        skippedCount: skipped,
+      );
+    });
   }
 
   Future<VaultImportSummary> importFromTextOrBackup({
     required String fileName,
     required String content,
     String? backupPassword,
-  }) async {
-    final pw = _masterPassword;
-    if (pw == null || pw.isEmpty || !_session.isSessionActive) {
-      throw const VaultImportException('Kasa kilitli.');
-    }
-
-    final plainMaps = await _session.unprotectEntries(
-      _entries.map((e) => e.toMap()).toList(),
-    );
-    final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
-
-    final trimmed = content.trim();
-    final looksEncryptedFuin =
-        fileName.toLowerCase().endsWith('.fuin') || _looksLikeFuinBackup(trimmed);
-
-    if (looksEncryptedFuin) {
-      if (backupPassword == null || backupPassword.isEmpty) {
-        throw const VaultImportException('Yedek ana şifresi gerekli.');
+  }) {
+    return _runCriticalOp(() async {
+      if (!_hasMasterPassword || !_session.isSessionActive) {
+        throw const VaultImportException('Kasa kilitli.');
       }
-      final decryptedJson =
-          await FuinCrypto.decryptFuinBackup(trimmed, backupPassword);
-      final parsed = jsonDecode(decryptedJson);
-      final rawEntries = parsed is Map ? parsed['entries'] : parsed;
-      if (rawEntries is! List) {
-        throw const VaultImportException('Geçersiz .fuin yedek içeriği.');
-      }
-      final remoteMaps = rawEntries
-          .whereType<Map>()
-          .map((m) => Map<String, dynamic>.from(m))
-          .toList();
-      final merged = SyncMergeEngine.mergeVaultEntries(plainMaps, remoteMaps);
-      final protectedMaps = await _session.protectEntries(merged.mergedEntries);
-      final ok = await _commitEntriesOptimistic(
-        protectedMaps.map(VaultEntry.fromMap).toList(),
+
+      final plainMaps = await _session.unprotectEntries(
+        _entries.map((e) => e.toMap()).toList(),
       );
-      if (!ok) {
-        throw const VaultImportException('İçe aktarılan veriler kaydedilemedi.');
+      final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
+
+      final trimmed = content.trim();
+      final looksEncryptedFuin =
+          fileName.toLowerCase().endsWith('.fuin') ||
+          _looksLikeFuinBackup(trimmed);
+
+      if (looksEncryptedFuin) {
+        if (backupPassword == null || backupPassword.isEmpty) {
+          throw const VaultImportException('Yedek ana şifresi gerekli.');
+        }
+        final decryptedJson =
+            await FuinCrypto.decryptFuinBackup(trimmed, backupPassword);
+        final parsed = jsonDecode(decryptedJson);
+        final rawEntries = parsed is Map ? parsed['entries'] : parsed;
+        if (rawEntries is! List) {
+          throw const VaultImportException('Geçersiz .fuin yedek içeriği.');
+        }
+        final remoteMaps = rawEntries
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+        final merged = SyncMergeEngine.mergeVaultEntries(plainMaps, remoteMaps);
+        final protectedMaps =
+            await _session.protectEntries(merged.mergedEntries);
+        final ok = await _commitEntriesOptimistic(
+          protectedMaps.map(VaultEntry.fromMap).toList(),
+        );
+        if (!ok) {
+          throw const VaultImportException(
+            'İçe aktarılan veriler kaydedilemedi.',
+          );
+        }
+        return VaultImportSummary(
+          format: 'fuin_backup',
+          importedCount: merged.stats.addedFromRemote,
+          skippedCount: merged.stats.identicalMatches,
+        );
       }
+
+      final res = VaultImporter.importFromText(
+        content,
+        existingEntries: plainEntries,
+      );
+      if (res.entries.isNotEmpty) {
+        final combined = <VaultEntry>[...res.entries, ...plainEntries];
+        final protectedMaps = await _session.protectEntries(
+          combined.map((e) => e.toMap()).toList(),
+        );
+        final ok = await _commitEntriesOptimistic(
+          protectedMaps.map(VaultEntry.fromMap).toList(),
+        );
+        if (!ok) {
+          throw const VaultImportException(
+            'İçe aktarılan veriler kaydedilemedi.',
+          );
+        }
+      }
+
       return VaultImportSummary(
-        format: 'fuin_backup',
-        importedCount: merged.stats.addedFromRemote,
-        skippedCount: merged.stats.identicalMatches,
+        format: res.format,
+        importedCount: res.entries.length,
+        skippedCount: res.skippedCount,
       );
-    }
-
-    final res = VaultImporter.importFromText(
-      content,
-      existingEntries: plainEntries,
-    );
-    if (res.entries.isNotEmpty) {
-      final combined = <VaultEntry>[...res.entries, ...plainEntries];
-      final protectedMaps = await _session.protectEntries(
-        combined.map((e) => e.toMap()).toList(),
-      );
-      final ok = await _commitEntriesOptimistic(
-        protectedMaps.map(VaultEntry.fromMap).toList(),
-      );
-      if (!ok) {
-        throw const VaultImportException('İçe aktarılan veriler kaydedilemedi.');
-      }
-    }
-
-    return VaultImportSummary(
-      format: res.format,
-      importedCount: res.entries.length,
-      skippedCount: res.skippedCount,
-    );
+    });
   }
 
   static bool _looksLikeFuinBackup(String trimmed) {
@@ -1022,78 +1269,93 @@ class FuinVaultController extends ChangeNotifier {
     return completer.future;
   }
 
-  Future<bool> _persistNow(List<VaultEntry> snapshotEntries) async {
-    final pw = _masterPassword;
-    if (pw == null || pw.isEmpty || !_session.isSessionActive) return false;
-    try {
-      final plainMaps = await _session.unprotectEntries(
-        snapshotEntries.map((e) => e.toMap()).toList(),
-      );
-      final vaultJson = jsonEncode(<String, dynamic>{
-        'type': 'fuin/vault',
-        'categories': _categories,
-        'entries': plainMaps,
-      });
-      final encrypted = await FuinCrypto.encryptLocalVault(vaultJson, pw);
-      await _storage.saveVault(encrypted);
-      await _storage.saveVaultBackup(encrypted);
-      await _storage.setHasLocalEdits(true);
-      return true;
-    } catch (_) {
-      return false;
-    }
+  Future<bool> _persistNow(List<VaultEntry> snapshotEntries) {
+    return _runCriticalOp(() async {
+      final pwBytes = _masterPasswordBytes;
+      if (pwBytes == null || pwBytes.isEmpty || !_session.isSessionActive) {
+        return false;
+      }
+      try {
+        final plainMaps = await _session.unprotectEntries(
+          snapshotEntries.map((e) => e.toMap()).toList(),
+        );
+        final vaultJson = jsonEncode(<String, dynamic>{
+          'type': 'fuin/vault',
+          'categories': _categories,
+          'entries': plainMaps,
+        });
+        final encrypted =
+            await FuinCrypto.encryptLocalVaultBytes(vaultJson, pwBytes);
+        await _storage.saveVault(encrypted);
+        await _storage.saveVaultBackup(encrypted);
+        await _storage.setHasLocalEdits(true);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
   }
 
   Future<String?> changeMasterPassword(
     String currentPassword,
     String newPassword,
-  ) async {
-    if (_busy) return null;
-    if (!await verifyCurrentPassword(currentPassword)) {
-      return null;
-    }
-
-    _busy = true;
-    notifyListeners();
-    try {
-      final currentDisk = await _storage.loadVault();
-      if (currentDisk == null) return null;
-      await FuinCrypto.decryptLocalVault(currentDisk, currentPassword);
-
-      final plainMaps = await _session.unprotectEntries(
-        _entries.map((e) => e.toMap()).toList(),
-      );
-      final vaultJson = jsonEncode(<String, dynamic>{
-        'type': 'fuin/vault',
-        'categories': _categories,
-        'entries': plainMaps,
-      });
-      final reEncrypted =
-          await FuinCrypto.encryptLocalVault(vaultJson, newPassword);
-      await _storage.saveVault(reEncrypted);
-      await _storage.saveVaultBackup(reEncrypted);
-
-      if (_biometricEnabled) {
-        await _secretStore.write(_bioSecretKey, newPassword);
+  ) {
+    return _runCriticalOp(() async {
+      if (_busy) return null;
+      if (!await verifyCurrentPassword(currentPassword)) {
+        return null;
       }
 
-      final rotatedRecovery =
-          await _recovery.createAndStoreRecoveryKey(newPassword);
-      _masterPassword = newPassword;
-      _hasRecoveryKey = true;
-      return rotatedRecovery;
-    } catch (_) {
-      return null;
-    } finally {
-      _busy = false;
+      _busy = true;
       notifyListeners();
-    }
+      try {
+        final currentDisk = await _storage.loadVault();
+        if (currentDisk == null) return null;
+        await FuinCrypto.decryptLocalVault(currentDisk, currentPassword);
+
+        final plainMaps = await _session.unprotectEntries(
+          _entries.map((e) => e.toMap()).toList(),
+        );
+        final vaultJson = jsonEncode(<String, dynamic>{
+          'type': 'fuin/vault',
+          'categories': _categories,
+          'entries': plainMaps,
+        });
+        final reEncrypted =
+            await FuinCrypto.encryptLocalVault(vaultJson, newPassword);
+        await _storage.saveVault(reEncrypted);
+        await _storage.saveVaultBackup(reEncrypted);
+
+        if (_biometricEnabled) {
+          await _biometricBridge.clearSecret();
+          _biometricEnabled = false;
+          _biometricSecurityLevel = 'none';
+          _biometricRebootRequired = false;
+        }
+        try {
+          await _secretStore.delete(_bioEnabledKey);
+          await _secretStore.delete(_bioSecretKey);
+        } catch (_) {}
+
+        final rotatedRecovery =
+            await _recovery.createAndStoreRecoveryKey(newPassword);
+        _setMasterPasswordFromString(newPassword);
+        _hasRecoveryKey = true;
+        unawaited(_biometricBridge.markManualUnlock());
+        return rotatedRecovery;
+      } catch (_) {
+        return null;
+      } finally {
+        _busy = false;
+        notifyListeners();
+      }
+    });
   }
 
   Future<String?> regenerateRecoveryKey() async {
-    final pw = _masterPassword;
-    if (pw == null || pw.isEmpty) return null;
-    final key = await _recovery.createAndStoreRecoveryKey(pw);
+    final pwBytes = _masterPasswordBytes;
+    if (pwBytes == null || pwBytes.isEmpty) return null;
+    final key = await _recovery.createAndStoreRecoveryKeyFromBytes(pwBytes);
     _hasRecoveryKey = true;
     notifyListeners();
     return key;
@@ -1115,11 +1377,14 @@ class FuinVaultController extends ChangeNotifier {
     await _storage.clearVault();
     await _lanSync.clearPairingInfo();
     await FuinNativeBridge.clearAutofillVault();
+    await _biometricBridge.clearSecret();
     try {
       await _secretStore.delete(_bioEnabledKey);
       await _secretStore.delete(_bioSecretKey);
     } catch (_) {}
     _biometricEnabled = false;
+    _biometricSecurityLevel = 'none';
+    _biometricRebootRequired = false;
     _pairedDevice = null;
     _hasVault = false;
     _hasRecoveryKey = false;
@@ -1134,7 +1399,10 @@ class FuinVaultController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelBackgroundAutoLockTimer();
     _lockoutTimer?.cancel();
+    _pendingDeferredLock = false;
+    _clearMasterPassword();
     _session.clearSessionKey();
     _clipboard.dispose();
     super.dispose();

@@ -32,11 +32,13 @@ class AutofillAuthActivity : AppCompatActivity() {
         const val EXTRA_MANUAL_FIELD_ID = "EXTRA_MANUAL_FIELD_ID"
         const val EXTRA_MANUAL_PICKER = "EXTRA_MANUAL_PICKER"
         const val EXTRA_TARGET_PACKAGE = "EXTRA_TARGET_PACKAGE"
+        const val EXTRA_HAS_WEB_DOMAIN = "EXTRA_HAS_WEB_DOMAIN"
     }
 
     private lateinit var executor: Executor
     private var targetEntryId: String? = null
     private var targetPackageName: String? = null
+    private var hasWebDomain: Boolean = false
     private var isManualPicker: Boolean = false
     private var pendingRepromptEntry: AutofillVaultEntry? = null
 
@@ -59,12 +61,16 @@ class AutofillAuthActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setHideOverlayWindows(true)
+        }
 
         setContentView(R.layout.activity_autofill_auth)
         executor = ContextCompat.getMainExecutor(this)
 
         targetEntryId = intent.getStringExtra(EXTRA_ENTRY_ID)
         targetPackageName = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
+        hasWebDomain = intent.getBooleanExtra(EXTRA_HAS_WEB_DOMAIN, false)
         isManualPicker = intent.getBooleanExtra(EXTRA_MANUAL_PICKER, false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -114,7 +120,7 @@ class AutofillAuthActivity : AppCompatActivity() {
             val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
             val canAuthenticate = biometricManager.canAuthenticate(authenticators)
             val authCipher = if (canAuthenticate == BiometricManager.BIOMETRIC_SUCCESS) {
-                AutofillSecureStore.createBiometricAuthCipher()
+                AutofillSecureStore.createBiometricAuthCipher(this)
             } else {
                 null
             }
@@ -266,11 +272,15 @@ class AutofillAuthActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun completeFillWithEntry(entry: AutofillVaultEntry) {
-        // Verify & pin target native package signing certificate (TOFU); abort if tampered/spoofed
+        // Verify & pin target native package signing certificate (TOFU); abort if tampered/spoofed.
+        // Never permanently link an entry to a browser or WebView package to prevent cross-site leaks.
+        val shouldLinkEntry = isManualPicker &&
+            !hasWebDomain &&
+            !AutofillStructureParser.isBrowserPackage(targetPackageName)
         val certVerified = AutofillSecureStore.recordVerifiedPackageFill(
             context = this,
             packageName = targetPackageName,
-            linkEntryId = if (isManualPicker) entry.id else null
+            linkEntryId = if (shouldLinkEntry) entry.id else null
         )
         if (!certVerified) {
             setResult(Activity.RESULT_CANCELED)

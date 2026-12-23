@@ -57,6 +57,9 @@ class FuinPasskeyActivity : FragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setHideOverlayWindows(true)
+        }
 
         val createRequest = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)
         if (createRequest != null) {
@@ -127,7 +130,7 @@ class FuinPasskeyActivity : FragmentActivity() {
             }
         }
 
-        val authCipher = AutofillSecureStore.createBiometricAuthCipher()
+        val authCipher = AutofillSecureStore.createBiometricAuthCipher(this)
         if (authCipher == null) {
             finishCreateError(
                 CreateCredentialUnknownException("Fuin biyometrik anahtarı hazır değil. Önce Fuin uygulamasını açın.")
@@ -240,7 +243,7 @@ class FuinPasskeyActivity : FragmentActivity() {
             return
         }
 
-        val authCipher = AutofillSecureStore.createBiometricAuthCipher()
+        val authCipher = AutofillSecureStore.createBiometricAuthCipher(this)
         if (authCipher == null) {
             finishGetError(
                 GetCredentialUnknownException("Fuin biyometrik anahtarı hazır değil. Önce Fuin uygulamasını açın.")

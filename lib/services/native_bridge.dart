@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
@@ -16,6 +17,123 @@ class PickedFileResult {
 
   Uint8List get resolvedBytes =>
       bytes ?? Uint8List.fromList(utf8.encode(content));
+}
+
+enum FuinBiometricUnlockStatus {
+  ok,
+  cancelled,
+  rebootRequired,
+  invalidated,
+  unavailable,
+  error,
+}
+
+class FuinBiometricStatus {
+  const FuinBiometricStatus({
+    required this.available,
+    required this.enrolled,
+    required this.securityLevel,
+    required this.rebootRequired,
+  });
+
+  const FuinBiometricStatus.unavailable()
+      : available = false,
+        enrolled = false,
+        securityLevel = 'none',
+        rebootRequired = false;
+
+  final bool available;
+  final bool enrolled;
+  final String securityLevel;
+  final bool rebootRequired;
+}
+
+class FuinBiometricEnrollResult {
+  const FuinBiometricEnrollResult({
+    required this.ok,
+    required this.securityLevel,
+    required this.status,
+  });
+
+  final bool ok;
+  final String securityLevel;
+  final String status;
+}
+
+class FuinBiometricUnlockResult {
+  const FuinBiometricUnlockResult({
+    required this.status,
+    this.secretBytes,
+  });
+
+  final FuinBiometricUnlockStatus status;
+  final Uint8List? secretBytes;
+}
+
+abstract class FuinBiometricBridge {
+  Future<bool> isAvailable();
+
+  Future<FuinBiometricStatus> getStatus();
+
+  Future<FuinBiometricEnrollResult> enrollSecret({
+    required String title,
+    String subtitle = '',
+    required String negativeButton,
+    required Uint8List secretBytes,
+  });
+
+  Future<FuinBiometricUnlockResult> unlockSecret({
+    required String title,
+    String subtitle = '',
+    required String negativeButton,
+  });
+
+  Future<bool> clearSecret();
+
+  Future<bool> markManualUnlock();
+}
+
+class NativeFuinBiometricBridge implements FuinBiometricBridge {
+  const NativeFuinBiometricBridge();
+
+  @override
+  Future<bool> isAvailable() => FuinNativeBridge.isBiometricAvailable();
+
+  @override
+  Future<FuinBiometricStatus> getStatus() =>
+      FuinNativeBridge.getBiometricStatus();
+
+  @override
+  Future<FuinBiometricEnrollResult> enrollSecret({
+    required String title,
+    String subtitle = '',
+    required String negativeButton,
+    required Uint8List secretBytes,
+  }) =>
+      FuinNativeBridge.enrollBiometricSecret(
+        title: title,
+        subtitle: subtitle,
+        negativeButton: negativeButton,
+        secretBytes: secretBytes,
+      );
+
+  @override
+  Future<FuinBiometricUnlockResult> unlockSecret({
+    required String title,
+    String subtitle = '',
+    required String negativeButton,
+  }) =>
+      FuinNativeBridge.unlockBiometricSecret(
+        title: title,
+        subtitle: subtitle,
+        negativeButton: negativeButton,
+      );
+
+  @override
+  Future<bool> clearSecret() => FuinNativeBridge.clearBiometricSecret();
+
+  @override
+  Future<bool> markManualUnlock() => FuinNativeBridge.markManualUnlock();
 }
 
 /// Typed MethodChannel wrapper bridging Flutter to the native Android Kotlin plugins
@@ -36,8 +154,37 @@ class FuinNativeBridge {
       MethodChannel('com.sombooosteam.fuin/file');
   static const MethodChannel _updater =
       MethodChannel('com.sombooosteam.fuin/updater');
+  static const MethodChannel _lifecycle =
+      MethodChannel('com.sombooosteam.fuin/lifecycle');
 
   static bool get isAndroid => Platform.isAndroid;
+
+  static int _activeNativeModalCount = 0;
+
+  static bool get isNativeModalActive => _activeNativeModalCount > 0;
+
+  static Future<T> _runWithNativeModalGuard<T>(
+    Future<T> Function() action,
+  ) async {
+    _activeNativeModalCount += 1;
+    try {
+      return await action();
+    } finally {
+      _activeNativeModalCount = math.max(0, _activeNativeModalCount - 1);
+    }
+  }
+
+  static void setOnScreenOffHandler(VoidCallback? handler) {
+    if (handler == null) {
+      _lifecycle.setMethodCallHandler(null);
+      return;
+    }
+    _lifecycle.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'onScreenOff') {
+        handler();
+      }
+    });
+  }
 
   // ── Clipboard ──
 
@@ -79,7 +226,7 @@ class FuinNativeBridge {
     }
   }
 
-  // ── BiometricPrompt ──
+  // ── BiometricPrompt (Class 3 BIOMETRIC_STRONG + Keystore CryptoObject) ──
 
   static Future<bool> isBiometricAvailable() async {
     if (!isAndroid) return false;
@@ -91,20 +238,134 @@ class FuinNativeBridge {
     }
   }
 
-  static Future<bool> authenticateBiometric({
+  static Future<FuinBiometricStatus> getBiometricStatus() async {
+    if (!isAndroid) return const FuinBiometricStatus.unavailable();
+    try {
+      final map = await _biometric.invokeMapMethod<String, dynamic>('getStatus');
+      if (map == null) return const FuinBiometricStatus.unavailable();
+      return FuinBiometricStatus(
+        available: map['available'] == true,
+        enrolled: map['enrolled'] == true,
+        securityLevel: map['securityLevel']?.toString() ?? 'none',
+        rebootRequired: map['rebootRequired'] == true,
+      );
+    } catch (_) {
+      return const FuinBiometricStatus.unavailable();
+    }
+  }
+
+  static Future<FuinBiometricEnrollResult> enrollBiometricSecret({
     required String title,
     String subtitle = '',
+    required String negativeButton,
+    required Uint8List secretBytes,
   }) async {
+    if (!isAndroid) {
+      return const FuinBiometricEnrollResult(
+        ok: false,
+        securityLevel: 'none',
+        status: 'unavailable',
+      );
+    }
+    return _runWithNativeModalGuard(() async {
+      final copy = Uint8List.fromList(secretBytes);
+      try {
+        final map = await _biometric.invokeMapMethod<String, dynamic>(
+          'enrollSecret',
+          <String, dynamic>{
+            'title': title,
+            'subtitle': subtitle,
+            'negativeButton': negativeButton,
+            'secretBytes': copy,
+          },
+        );
+        if (map == null) {
+          return const FuinBiometricEnrollResult(
+            ok: false,
+            securityLevel: 'none',
+            status: 'error',
+          );
+        }
+        return FuinBiometricEnrollResult(
+          ok: map['ok'] == true,
+          securityLevel: map['securityLevel']?.toString() ?? 'none',
+          status: map['status']?.toString() ?? 'error',
+        );
+      } catch (_) {
+        return const FuinBiometricEnrollResult(
+          ok: false,
+          securityLevel: 'none',
+          status: 'error',
+        );
+      } finally {
+        copy.fillRange(0, copy.length, 0);
+      }
+    });
+  }
+
+  static Future<FuinBiometricUnlockResult> unlockBiometricSecret({
+    required String title,
+    String subtitle = '',
+    required String negativeButton,
+  }) async {
+    if (!isAndroid) {
+      return const FuinBiometricUnlockResult(
+        status: FuinBiometricUnlockStatus.unavailable,
+      );
+    }
+    return _runWithNativeModalGuard(() async {
+      try {
+        final map = await _biometric.invokeMapMethod<String, dynamic>(
+          'unlockSecret',
+          <String, dynamic>{
+            'title': title,
+            'subtitle': subtitle,
+            'negativeButton': negativeButton,
+          },
+        );
+        if (map == null) {
+          return const FuinBiometricUnlockResult(
+            status: FuinBiometricUnlockStatus.error,
+          );
+        }
+        final rawStatus = map['status']?.toString() ?? 'error';
+        final status = switch (rawStatus) {
+          'ok' => FuinBiometricUnlockStatus.ok,
+          'cancelled' => FuinBiometricUnlockStatus.cancelled,
+          'reboot_required' => FuinBiometricUnlockStatus.rebootRequired,
+          'invalidated' => FuinBiometricUnlockStatus.invalidated,
+          'unavailable' => FuinBiometricUnlockStatus.unavailable,
+          _ => FuinBiometricUnlockStatus.error,
+        };
+        final rawBytes = map['secretBytes'];
+        Uint8List? bytes;
+        if (rawBytes is Uint8List) {
+          bytes = rawBytes;
+        } else if (rawBytes is List<int>) {
+          bytes = Uint8List.fromList(rawBytes);
+        }
+        return FuinBiometricUnlockResult(status: status, secretBytes: bytes);
+      } catch (_) {
+        return const FuinBiometricUnlockResult(
+          status: FuinBiometricUnlockStatus.error,
+        );
+      }
+    });
+  }
+
+  static Future<bool> clearBiometricSecret() async {
     if (!isAndroid) return false;
     try {
-      final res = await _biometric.invokeMethod<bool>(
-        'authenticate',
-        <String, dynamic>{
-          'title': title,
-          'subtitle': subtitle,
-        },
-      );
-      return res == true;
+      return (await _biometric.invokeMethod<bool>('clearSecret')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> markManualUnlock() async {
+    if (!isAndroid) return false;
+    try {
+      return (await _biometric.invokeMethod<bool>('markManualUnlock')) == true;
     } catch (_) {
       return false;
     }
@@ -229,31 +490,36 @@ class FuinNativeBridge {
     String? hint,
   }) async {
     if (!isAndroid) return null;
-    try {
-      return await _qr.invokeMethod<String>('scanQr', <String, dynamic>{
-        'title': title,
-        'hint': hint,
-      });
-    } catch (_) {
-      return null;
-    }
+    return _runWithNativeModalGuard(() async {
+      try {
+        return await _qr.invokeMethod<String>('scanQr', <String, dynamic>{
+          'title': title,
+          'hint': hint,
+        });
+      } catch (_) {
+        return null;
+      }
+    });
   }
 
   // ── Android SAF File Picker & Saver ──
 
   static Future<PickedFileResult?> pickFile() async {
     if (!isAndroid) return null;
-    try {
-      final map = await _file.invokeMapMethod<String, dynamic>('pickFile');
-      if (map == null) return null;
-      final name = map['name']?.toString() ?? 'import.txt';
-      final content = map['content']?.toString() ?? '';
-      final b64 = map['base64']?.toString();
-      final bytes = (b64 != null && b64.isNotEmpty) ? base64Decode(b64) : null;
-      return PickedFileResult(name: name, content: content, bytes: bytes);
-    } catch (_) {
-      return null;
-    }
+    return _runWithNativeModalGuard(() async {
+      try {
+        final map = await _file.invokeMapMethod<String, dynamic>('pickFile');
+        if (map == null) return null;
+        final name = map['name']?.toString() ?? 'import.txt';
+        final content = map['content']?.toString() ?? '';
+        final b64 = map['base64']?.toString();
+        final bytes =
+            (b64 != null && b64.isNotEmpty) ? base64Decode(b64) : null;
+        return PickedFileResult(name: name, content: content, bytes: bytes);
+      } catch (_) {
+        return null;
+      }
+    });
   }
 
   static Future<bool> saveExportFile({
@@ -261,18 +527,20 @@ class FuinNativeBridge {
     required String content,
   }) async {
     if (!isAndroid) return false;
-    try {
-      return (await _file.invokeMethod<bool>(
-            'saveExportFile',
-            <String, dynamic>{
-              'fileName': fileName,
-              'content': content,
-            },
-          )) ==
-          true;
-    } catch (_) {
-      return false;
-    }
+    return _runWithNativeModalGuard(() async {
+      try {
+        return (await _file.invokeMethod<bool>(
+              'saveExportFile',
+              <String, dynamic>{
+                'fileName': fileName,
+                'content': content,
+              },
+            )) ==
+            true;
+      } catch (_) {
+        return false;
+      }
+    });
   }
 
   static Future<bool> saveExportBytes({
@@ -280,18 +548,20 @@ class FuinNativeBridge {
     required Uint8List bytes,
   }) async {
     if (!isAndroid) return false;
-    try {
-      return (await _file.invokeMethod<bool>(
-            'saveExportBytes',
-            <String, dynamic>{
-              'fileName': fileName,
-              'bytes': bytes,
-            },
-          )) ==
-          true;
-    } catch (_) {
-      return false;
-    }
+    return _runWithNativeModalGuard(() async {
+      try {
+        return (await _file.invokeMethod<bool>(
+              'saveExportBytes',
+              <String, dynamic>{
+                'fileName': fileName,
+                'bytes': bytes,
+              },
+            )) ==
+            true;
+      } catch (_) {
+        return false;
+      }
+    });
   }
 
   static Future<bool> openExternalUrl(String url) async {

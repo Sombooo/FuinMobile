@@ -251,6 +251,13 @@ class FuinStrings {
     'bioSettingSub': 'Kasa kilidini parmak izi veya cihaz biyometrisi ile aç',
     'bioEnableFailToast': 'Biyometrik doğrulama tamamlanamadı.',
     'bioFailToast': 'Biyometrik doğrulama başarısız.',
+    'bioNegativeBtn': 'İptal',
+    'bioRebootRequiredToast':
+        'Cihaz yeniden başlatıldı. İlk açılış için ana parolanızı girin.',
+    'bioInvalidatedToast':
+        'Biyometrik kayıt değiştiği için biyometrik kilit sıfırlandı. Ana parolanızla açın.',
+    'bioHardwareStrongbox': 'StrongBox (Class 3)',
+    'bioHardwareTee': 'TEE (Class 3)',
     'autofillSettingTitle': 'Otomatik Doldurma ve Passkey',
     'autofillSettingSub': 'Diğer uygulamalarda ve tarayıcılarda otomatik doldur',
     'autofillStatusActive': 'Etkin',
@@ -590,6 +597,13 @@ class FuinStrings {
     'bioSettingSub': 'Unlock your vault with fingerprint or device biometrics',
     'bioEnableFailToast': 'Biometric verification was not completed.',
     'bioFailToast': 'Biometric verification failed.',
+    'bioNegativeBtn': 'Cancel',
+    'bioRebootRequiredToast':
+        'Device was restarted. Enter your master password for the first unlock.',
+    'bioInvalidatedToast':
+        'Biometric unlock was reset because device biometrics changed. Unlock with your master password.',
+    'bioHardwareStrongbox': 'StrongBox (Class 3)',
+    'bioHardwareTee': 'TEE (Class 3)',
     'autofillSettingTitle': 'Autofill & Passkeys',
     'autofillSettingSub': 'Auto-fill credentials across apps and browsers',
     'autofillStatusActive': 'Enabled',
