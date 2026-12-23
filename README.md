@@ -29,7 +29,7 @@ The native Flutter Android companion app for **[Fuin](https://github.com/Sombooo
 - **Direct LAN Sync:** Pair once via QR code and sync both ways with Fuin Desktop over local Wi-Fi or hotspot.
 - **Native Android Autofill & Passkeys:** System-wide autofill (`AutofillService`) and Android 14+ passkeys (`CredentialProviderService`), gated by biometric unlock and APK signature checks.
 - **No Lock-In:** Import/export **KeePass (`.kdbx` 4.0)** and `.fuin` backups, plus imports from Bitwarden, Proton Pass, 1Password, LastPass, or Chrome CSV.
-- **Essentials:** Password generator, health audit (opt-in HIBP k-Anonymity), verified in-app updates, biometric unlock, Zen Dark / Warm Paper themes, and EN/TR UI.
+- **Essentials:** Password generator, health audit (opt-in HIBP k-Anonymity), verified in-app updates, biometric unlock, Warm Dark / Warm Paper themes, and EN/TR UI.
 
 ---
 
