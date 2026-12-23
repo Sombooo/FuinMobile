@@ -45,12 +45,15 @@ android {
 
     buildTypes {
         release {
-            // Use permanent local release keystore when android/key.properties exists;
+            // Leave unsigned when built by zero-secret CI (FUIN_UNSIGNED_RELEASE=true / -PfuinUnsignedRelease);
+            // use permanent local release keystore when android/key.properties exists;
             // fall back safely to debug key for external contributor local builds.
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            val isUnsignedCiRelease = project.hasProperty("fuinUnsignedRelease") ||
+                System.getenv("FUIN_UNSIGNED_RELEASE") == "true"
+            signingConfig = when {
+                isUnsignedCiRelease -> null
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                else -> signingConfigs.getByName("debug")
             }
         }
     }

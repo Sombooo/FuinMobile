@@ -8,6 +8,7 @@
 The native Flutter Android companion app for **[Fuin](https://github.com/Sombooo/Fuin)**—works standalone or synced directly with Desktop over local Wi-Fi, with no accounts, no telemetry, and no cloud servers.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Sombooo/FuinMobile/badge)](https://scorecard.dev/viewer/?uri=github.com/Sombooo/FuinMobile)
 [![Platform: Android](https://img.shields.io/badge/Platform-Android-366347.svg)](#)
 [![Built with: Flutter](https://img.shields.io/badge/Built_with-Flutter-5a9a6e.svg)](#)
 [![Desktop: Fuin](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows-lightgray.svg)](https://github.com/Sombooo/Fuin)
@@ -51,7 +52,7 @@ Looking for the desktop app and browser extensions? Check out **[Fuin Desktop](h
 - **Android Hardening:** Synchronous `FLAG_SECURE` at launch (`MainActivity.onCreate`), `android:allowBackup="false"`, APK signing-certificate verification on browser autofill, `BiometricPrompt` gating, and `EXTRA_IS_SENSITIVE` clipboard tagging with `AlarmManager` auto-clear.
 - **Verified Updates:** In-app GitHub Release APK updates verify both SHA-256 checksums and signing certificates before installation.
 
-Docs: [`SECURITY.md`](./SECURITY.md) · [`PRIVACY.md`](./PRIVACY.md) · [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)
+Docs: [`SECURITY.md`](./SECURITY.md) · [`THREAT_MODEL.md`](./THREAT_MODEL.md) · [`VERIFYING_RELEASES.md`](./VERIFYING_RELEASES.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`PRIVACY.md`](./PRIVACY.md) · [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)
 
 ### Build from Source
 

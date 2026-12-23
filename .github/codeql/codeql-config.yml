@@ -1,0 +1,6 @@
+name: "Fuin Mobile CodeQL Configuration"
+paths-ignore:
+  - test
+  - test/**
+  - build
+  - build/**
