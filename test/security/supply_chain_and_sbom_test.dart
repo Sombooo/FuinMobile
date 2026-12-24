@@ -26,6 +26,14 @@ void main() {
         final cdx = jsonDecode(cdxFile.readAsStringSync()) as Map<String, dynamic>;
         expect(cdx['bomFormat'], 'CycloneDX');
         expect(cdx['specVersion'], '1.5');
+        expect(
+          cdx['serialNumber'],
+          matches(
+            RegExp(
+              r'^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+            ),
+          ),
+        );
         final components = (cdx['components'] as List).cast<Map<String, dynamic>>();
         expect(components, isNotEmpty);
 
