@@ -20,6 +20,22 @@ class _ChangelogRelease {
 
 const List<_ChangelogRelease> _fuinReleases = <_ChangelogRelease>[
   _ChangelogRelease(
+    version: '1.0.0-beta.17',
+    date: '2026-12',
+    itemsTr: <String>[
+      'AndroidKeyStore tabanlı donanım biyometrik kilidi, yaşam döngüsü kilitleme ve geliştirilmiş ekran/düz HTTP koruması eklendi.',
+      'Otomatik doldurma (Autofill) için çapraz site izolasyonu ve sıkı alan adı eşleme kontrolleri güçlendirildi.',
+      'OpenSSF Scorecard, CodeQL Kotlin SAST, CycloneDX/SPDX SBOM ve sıfır-sır SLSA sürüm doğrulama hattı devreye alındı.',
+      'RFC 9116 security.txt güvenlik bildirimi ve Warm Dark / Warm Paper tema isimlendirmesi standartlaştırıldı.',
+    ],
+    itemsEn: <String>[
+      'Hardened Android biometrics with AndroidKeyStore binding, lifecycle auto-lock, and stricter screen/cleartext policies.',
+      'Strengthened Android Autofill cross-site isolation and domain matching defenses.',
+      'Added OpenSSF Scorecard, CodeQL Kotlin SAST, CycloneDX/SPDX SBOM generation, and zero-secret SLSA release verification.',
+      'Published RFC 9116 security.txt disclosure policy and standardized Warm Dark / Warm Paper theme naming.',
+    ],
+  ),
+  _ChangelogRelease(
     version: '1.0.0-beta.16',
     date: '2026-12',
     itemsTr: <String>[
