@@ -16,7 +16,7 @@ Every pull request must preserve Fuin Mobile's core guarantees:
 - **Offline release keystore policy:** Release signing keys stay strictly offline on the maintainer's machine and must never be committed or stored in CI secrets.
 - **Screen & biometric protection:** Keep `FLAG_SECURE`, `setHideOverlayWindows(true)`, `allowBackup="false"`, and hardware-backed `BIOMETRIC_STRONG` `CryptoObject` checks enabled in production.
 - **Optical pairing & LAN P2P sync:** QR codes are strictly for one-time initial device pairing; vault sync runs directly over validated private LAN / hotspot peers.
-- **Design system & i18n:** Follow Fuin's Zen Dark / Warm Paper palette and keep Turkish and English translation keys in 1:1 parity.
+- **Design system & i18n:** Follow Fuin's Warm Dark / Warm Paper palette and keep Turkish and English translation keys in 1:1 parity.
 
 ## Pull Request & Commit Workflow
 

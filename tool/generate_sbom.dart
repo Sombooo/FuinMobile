@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 /// Pure Dart zero-dependency SBOM generator for Fuin Mobile.
 /// Parses `pubspec.yaml`, `pubspec.lock`, and `android/app/build.gradle.kts`
@@ -42,6 +43,17 @@ String _unquote(String raw) {
 String _spdxId(String value) {
   final sanitized = value.replaceAll(RegExp(r'[^A-Za-z0-9.\-]+'), '-');
   return 'SPDXRef-pkg-$sanitized';
+}
+
+String _generateUuidV4() {
+  final rng = Random.secure();
+  final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+      '${hex.substring(20, 32)}';
 }
 
 Map<String, String> _parsePubspecMeta(File pubspecFile) {
@@ -232,8 +244,10 @@ void main(List<String> args) {
   }).toList();
 
   final cdx = <String, dynamic>{
+    r'$schema': 'http://cyclonedx.org/schema/bom-1.5.schema.json',
     'bomFormat': 'CycloneDX',
     'specVersion': '1.5',
+    'serialNumber': 'urn:uuid:${_generateUuidV4()}',
     'version': 1,
     'metadata': <String, dynamic>{
       'timestamp': timestamp,
@@ -306,7 +320,9 @@ void main(List<String> args) {
     'relationships': spdxRelationships,
   };
 
-  if (cdx['bomFormat'] != 'CycloneDX' || cdx['specVersion'] != '1.5') {
+  if (cdx['bomFormat'] != 'CycloneDX' ||
+      cdx['specVersion'] != '1.5' ||
+      (cdx['serialNumber'] as String?)?.startsWith('urn:uuid:') != true) {
     stderr.writeln('ERROR: CycloneDX schema check failed.');
     exitCode = 1;
     return;

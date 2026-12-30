@@ -82,6 +82,9 @@ jobs:
       - name: Install Dart/Flutter dependencies
         run: flutter pub get
 
+      - name: Generate Android Gradle Wrapper & Config
+        run: flutter build apk --debug --config-only
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
