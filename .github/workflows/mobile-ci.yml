@@ -41,3 +41,31 @@ jobs:
 
       - name: Run All Domain Test Suites
         run: flutter test
+
+      - name: Run Native Argon2 C Fuzzing Smoke (LibFuzzer + ASan/UBSan)
+        run: |
+          mkdir -p build/fuzz
+          clang -O1 -g -Wall -Wextra -Werror -fsanitize=fuzzer-no-link,address,undefined \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c fuzz/argon2_fuzzer.c -o build/fuzz/argon2_fuzzer.o
+          clang -O1 -g -std=c99 -fsanitize=fuzzer-no-link,address,undefined -pthread \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c native/argon2/src/argon2.c -o build/fuzz/argon2.o
+          clang -O1 -g -std=c99 -fsanitize=fuzzer-no-link,address,undefined -pthread \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c native/argon2/src/core.c -o build/fuzz/core.o
+          clang -O1 -g -std=c99 -fsanitize=fuzzer-no-link,address,undefined -pthread \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c native/argon2/src/encoding.c -o build/fuzz/encoding.o
+          clang -O1 -g -std=c99 -fsanitize=fuzzer-no-link,address,undefined -pthread \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c native/argon2/src/ref.c -o build/fuzz/ref.o
+          clang -O1 -g -std=c99 -fsanitize=fuzzer-no-link,address,undefined -pthread \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c native/argon2/src/thread.c -o build/fuzz/thread.o
+          clang -O1 -g -std=c99 -fsanitize=fuzzer-no-link,address,undefined -pthread \
+            -Inative/argon2/include -Inative/argon2/src \
+            -c native/argon2/src/blake2/blake2b.c -o build/fuzz/blake2b.o
+          clang -O1 -g -fsanitize=fuzzer,address,undefined -pthread \
+            build/fuzz/*.o -o build/fuzz/argon2_fuzzer
+          ./build/fuzz/argon2_fuzzer -max_total_time=5 -runs=2000
