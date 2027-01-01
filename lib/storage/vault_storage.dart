@@ -63,6 +63,16 @@ class FuinSyncState {
   }
 }
 
+class FuinKeyfileMeta {
+  const FuinKeyfileMeta({
+    required this.enabled,
+    this.hashHint,
+  });
+
+  final bool enabled;
+  final String? hashHint;
+}
+
 class FuinVaultBackupInfo {
   const FuinVaultBackupInfo({
     required this.fileName,
@@ -81,6 +91,7 @@ class FuinVaultStorage {
 
   static const String masterSaltKey = 'fuin_master_salt';
   static const String vaultFileName = 'fuin.enc';
+  static const String keyfileMetaFileName = 'fuin_keyfile_meta.json';
   static const String syncStateFileName = 'fuin_sync_state.json';
   static const String backupDirName = 'backups';
   static const int maxBackups = 15;
@@ -298,6 +309,58 @@ class FuinVaultStorage {
     await setSyncState(state.copyWith(hasLocalEdits: value));
   }
 
+  Future<FuinKeyfileMeta> loadKeyfileMeta() async {
+    try {
+      final dir = await _resolveBaseDir();
+      final file =
+          File('${dir.path}${Platform.pathSeparator}$keyfileMetaFileName');
+      if (!await file.exists()) {
+        return const FuinKeyfileMeta(enabled: false);
+      }
+      final raw = await file.readAsString();
+      final parsed = jsonDecode(raw);
+      if (parsed is Map &&
+          parsed['enabled'] == true &&
+          parsed['hashHint'] is String &&
+          RegExp(r'^[0-9A-Fa-f]{8}$').hasMatch(parsed['hashHint'] as String)) {
+        return FuinKeyfileMeta(
+          enabled: true,
+          hashHint: (parsed['hashHint'] as String).toUpperCase(),
+        );
+      }
+    } catch (_) {}
+    return const FuinKeyfileMeta(enabled: false);
+  }
+
+  Future<void> saveKeyfileMeta(String hashHint) async {
+    final clean = hashHint.trim().toUpperCase();
+    if (!RegExp(r'^[0-9A-F]{8}$').hasMatch(clean)) {
+      throw const FormatException('Invalid keyfile hash hint');
+    }
+    final dir = await _resolveBaseDir();
+    final target =
+        File('${dir.path}${Platform.pathSeparator}$keyfileMetaFileName');
+    final temp = File('${target.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    final payload = jsonEncode(<String, dynamic>{
+      'version': 1,
+      'enabled': true,
+      'hashHint': clean,
+    });
+    try {
+      await temp.writeAsString(payload, flush: true);
+      await temp.rename(target.path);
+    } finally {
+      await _deleteFileQuietly(temp);
+    }
+  }
+
+  Future<void> removeKeyfileMeta() async {
+    final dir = await _resolveBaseDir();
+    await _deleteFileQuietly(
+      File('${dir.path}${Platform.pathSeparator}$keyfileMetaFileName'),
+    );
+  }
+
   Future<void> clearVault() async {
     final dir = await _resolveBaseDir();
     await _deleteFileQuietly(
@@ -305,6 +368,9 @@ class FuinVaultStorage {
     );
     await _deleteFileQuietly(
       File('${dir.path}${Platform.pathSeparator}$vaultFileName.bak'),
+    );
+    await _deleteFileQuietly(
+      File('${dir.path}${Platform.pathSeparator}$keyfileMetaFileName'),
     );
     await _deleteFileQuietly(
       File('${dir.path}${Platform.pathSeparator}$syncStateFileName'),

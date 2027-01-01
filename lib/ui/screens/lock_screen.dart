@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../crypto/fuin_crypto.dart';
 import '../../i18n/fuin_i18n.dart';
 import '../../motion/fuin_motion.dart';
 import '../../services/native_bridge.dart';
@@ -71,6 +72,30 @@ class _LockScreenState extends State<LockScreen> {
     }
   }
 
+  Future<void> _pickKeyfile() async {
+    final t = widget.i18n.t;
+    final picked = await FuinNativeBridge.pickFile();
+    if (!mounted || picked == null) return;
+    final rawPicked = picked.resolvedBytes;
+    String res;
+    try {
+      res = await widget.controller.selectPendingVaultKeyfile(
+        bytes: rawPicked,
+        fileName: picked.name,
+      );
+    } finally {
+      FuinCrypto.zeroize(rawPicked);
+    }
+    if (!mounted) return;
+    setState(() {
+      _errorMsg = switch (res) {
+        'ok' => '',
+        'hash_mismatch' => t('toastKeyfileMismatch'),
+        _ => t('toastKeyfileInvalid'),
+      };
+    });
+  }
+
   Future<void> _submitUnlock() async {
     final t = widget.i18n.t;
     if (widget.controller.lockoutSecondsRemaining > 0) return;
@@ -83,7 +108,14 @@ class _LockScreenState extends State<LockScreen> {
     if (ok) {
       _pwCtrl.clear();
     } else {
-      setState(() => _errorMsg = t('lockWrongPwErr'));
+      final code = widget.controller.lastUnlockErrorCode;
+      setState(() {
+        _errorMsg = switch (code) {
+          'keyfile_required' => t('toastKeyfileRequired'),
+          'keyfile_mismatch' => t('toastKeyfileMismatch'),
+          _ => t('lockWrongPwErr'),
+        };
+      });
     }
   }
 
@@ -117,11 +149,16 @@ class _LockScreenState extends State<LockScreen> {
                 } else {
                   setLocalState(() {
                     busy = false;
-                    dialogErr = res.reason == null
-                        ? t('recoveryInvalidErr')
-                        : (res.reason.toString().endsWith('none')
-                            ? t('recoveryNoneErr')
-                            : t('recoveryInvalidErr'));
+                    final unlockErr = widget.controller.lastUnlockErrorCode;
+                    dialogErr = switch (unlockErr) {
+                      'keyfile_required' => t('toastKeyfileRequired'),
+                      'keyfile_mismatch' => t('toastKeyfileMismatch'),
+                      _ => res.reason == null
+                          ? t('recoveryInvalidErr')
+                          : (res.reason.toString().endsWith('none')
+                              ? t('recoveryNoneErr')
+                              : t('recoveryInvalidErr')),
+                    };
                   });
                 }
               }
@@ -450,6 +487,91 @@ class _LockScreenState extends State<LockScreen> {
                               ),
                             ),
                           ],
+                          if (!isCreate &&
+                              widget.controller.keyfileEnabled) ...<Widget>[
+                            const SizedBox(height: 14),
+                            Text(
+                              widget.i18n.upper('lockKeyfileLabel'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.5,
+                                color: colors.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (widget.controller.hasPendingKeyfile)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.accentTint,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: colors.accent.withValues(alpha: 0.5),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.vpn_key_outlined,
+                                      size: 16,
+                                      color: colors.accent,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        widget.controller.pendingKeyfileName ??
+                                            'key.keyx',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: FuinTypography.mono(
+                                          fontSize: 12,
+                                          color: colors.text,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 36,
+                                        minHeight: 36,
+                                      ),
+                                      tooltip: t('btnClearKeyfile'),
+                                      onPressed: widget
+                                          .controller.clearPendingVaultKeyfile,
+                                      icon: Icon(
+                                        Icons.close,
+                                        size: 16,
+                                        color: colors.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              OutlinedButton.icon(
+                                key: const Key('lock_keyfile_select_btn'),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(42),
+                                  foregroundColor: colors.text,
+                                  backgroundColor: colors.card,
+                                  side: BorderSide(color: colors.border),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                ),
+                                onPressed:
+                                    widget.controller.busy ? null : _pickKeyfile,
+                                icon: const Icon(
+                                  Icons.vpn_key_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(t('btnSelectKeyfile')),
+                              ),
+                          ],
                           if (lockoutSec > 0) ...<Widget>[
                             const SizedBox(height: 12),
                             Text(
@@ -496,6 +618,7 @@ class _LockScreenState extends State<LockScreen> {
                             ),
                           ),
                           if (!isCreate &&
+                              !widget.controller.keyfileEnabled &&
                               widget.controller.biometricAvailable &&
                               widget.controller.biometricEnabled) ...<Widget>[
                             const SizedBox(height: 10),

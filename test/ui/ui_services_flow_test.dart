@@ -97,6 +97,53 @@ void main() {
       expect(metrics.uniqueIssueCount, 3);
       session.clearSessionKey();
     });
+
+    test('VaultHealthAnalyzer uses normalized proportional score with http:// parity', () async {
+      final session = FuinSessionSecurity()..initSessionKey();
+      final rawEntries = <Map<String, dynamic>>[
+        for (var i = 0; i < 105; i++)
+          VaultEntry(
+            id: 's$i',
+            site: 'strong$i.com',
+            password: 'Strong!Unique#Pass${i}XyZ9',
+          ).toMap(),
+        for (var i = 0; i < 6; i++)
+          VaultEntry(id: 'w$i', site: 'weak$i.com', password: 'pw$i!').toMap(),
+        for (var i = 0; i < 6; i++)
+          VaultEntry(
+            id: 'r$i',
+            site: 'reused$i.com',
+            password: 'Strong!Shared#Password123',
+          ).toMap(),
+      ];
+      final protected = await session.protectEntries(rawEntries);
+      final metrics = await VaultHealthAnalyzer.analyze(
+        protected.map(VaultEntry.fromMap).toList(),
+        session,
+      );
+      expect(metrics.totalLogins, 117);
+      expect(metrics.weakEntries.length, 6);
+      expect(metrics.reusedEntries.length, 6);
+      expect(metrics.score, 95);
+
+      final withHttp = await session.protectEntries(<Map<String, dynamic>>[
+        for (var i = 0; i < 10; i++)
+          VaultEntry(
+            id: 'h$i',
+            site: 'site$i.com',
+            url: i == 0 ? 'http://legacy.example' : 'https://site$i.com',
+            password: 'Strong!Unique#Pass${i}AbC9',
+          ).toMap(),
+      ]);
+      final httpMetrics = await VaultHealthAnalyzer.analyze(
+        withHttp.map(VaultEntry.fromMap).toList(),
+        session,
+      );
+      expect(httpMetrics.httpEntries.length, 1);
+      expect(httpMetrics.uniqueIssueCount, 1);
+      expect(httpMetrics.score, 98);
+      session.clearSessionKey();
+    });
   });
 
   group('Phase 2 — End-to-End Vault Flow & Uniform 78% Sheet Widget Test', () {

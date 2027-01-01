@@ -137,7 +137,9 @@ class VaultEntryCard extends StatelessWidget {
               if (entry.isPasskey) _buildPasskeySummary(colors, t),
               if (entry.isLogin) _buildLoginSummary(colors, t, isRevealed),
 
-              if (entry.tags.isNotEmpty || entry.customFields.isNotEmpty)
+              if (entry.tags.isNotEmpty ||
+                  entry.customFields.isNotEmpty ||
+                  entry.attachments.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
                   child: Wrap(
@@ -182,6 +184,37 @@ class VaultEntryCard extends StatelessWidget {
                               fontWeight: FontWeight.w600,
                               color: colors.muted,
                             ),
+                          ),
+                        ),
+                      if (entry.attachments.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.paper,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.attach_file,
+                                size: 12,
+                                color: colors.muted,
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                '${entry.attachments.length} ${t('attBadgeLabel')}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.muted,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                     ],

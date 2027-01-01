@@ -10,6 +10,7 @@ class VaultHealthMetrics {
     required this.reusedEntries,
     required this.dupPeersById,
     required this.uniqueIssueCount,
+    this.httpEntries = const <VaultEntry>[],
   });
 
   final int score;
@@ -18,6 +19,7 @@ class VaultHealthMetrics {
   final List<VaultEntry> reusedEntries;
   final Map<String, List<String>> dupPeersById;
   final int uniqueIssueCount;
+  final List<VaultEntry> httpEntries;
 }
 
 class VaultHealthAnalyzer {
@@ -68,14 +70,19 @@ class VaultHealthAnalyzer {
       }
     }
 
+    final httpEntries =
+        entries.where((e) => !e.isDeleted && e.hasHttpWarning).toList();
+
     final issueIds = <String>{
       ...weakEntries.map((e) => e.id),
       ...reusedEntries.map((e) => e.id),
+      ...httpEntries.map((e) => e.id),
     };
 
     final total = activeLogins.length;
-    final penalty =
-        weakEntries.length * 25 + reusedEntries.length * 15;
+    final penalty = weakEntries.length * 25 +
+        reusedEntries.length * 15 +
+        httpEntries.length * 10;
     final maxDenominator = total * 40;
     final rawScore = maxDenominator > 0
         ? (100 - ((penalty / maxDenominator) * 100)).round()
@@ -89,6 +96,7 @@ class VaultHealthAnalyzer {
       reusedEntries: reusedEntries,
       dupPeersById: dupPeersById,
       uniqueIssueCount: issueIds.length,
+      httpEntries: httpEntries,
     );
   }
 }

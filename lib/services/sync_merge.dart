@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../models/vault_entry.dart';
+import 'attachment_service.dart';
 
 class SyncMergeStats {
   const SyncMergeStats({
@@ -164,6 +165,10 @@ class SyncMergeEngine {
       safeBase['customFields'] =
           _sanitizeCustomFields(safeBase['customFields']);
     }
+    if (safeBase.containsKey('attachments')) {
+      safeBase['attachments'] =
+          AttachmentService.normalizeAttachments(safeBase['attachments']);
+    }
 
     final rawHistory = entry['history'];
     final historyCopy = rawHistory is List
@@ -189,7 +194,9 @@ class SyncMergeEngine {
     Map<String, dynamic> entry,
     int archivedAtMs,
   ) {
-    final snap = Map<String, dynamic>.from(entry)..remove('history');
+    final snap = Map<String, dynamic>.from(entry)
+      ..remove('history')
+      ..remove('attachments');
     snap['archivedAt'] = archivedAtMs;
     return snap;
   }
@@ -298,6 +305,8 @@ class SyncMergeEngine {
             jsonEncode(b['tags'] ?? const <Object>[]) &&
         jsonEncode(a['customFields'] ?? const <Object>[]) ==
             jsonEncode(b['customFields'] ?? const <Object>[]) &&
+        AttachmentService.signatureList(a['attachments']) ==
+            AttachmentService.signatureList(b['attachments']) &&
         (a['fav'] == true) == (b['fav'] == true) &&
         a['deletedAt'] == b['deletedAt'] &&
         (a['isDeleted'] == true) == (b['isDeleted'] == true);

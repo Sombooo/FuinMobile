@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../crypto/fuin_crypto.dart';
 import '../../i18n/fuin_i18n.dart';
 import '../../models/vault_entry.dart';
 import '../../motion/fuin_motion.dart';
 import '../../services/category_helper.dart';
+import '../../crypto/vault_format_v2.dart';
+import '../../services/keyfile_service.dart';
 import '../../services/native_bridge.dart';
 import '../../services/update_service.dart';
 import '../../state/vault_controller.dart';
@@ -1129,7 +1134,8 @@ class _VaultScreenState extends State<VaultScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        if (widget.controller.biometricAvailable) ...<Widget>[
+        if (widget.controller.biometricAvailable &&
+            !widget.controller.keyfileEnabled) ...<Widget>[
           Material(
             color: colors.card,
             shape: RoundedRectangleBorder(
@@ -1205,6 +1211,44 @@ class _VaultScreenState extends State<VaultScreen> {
           title: t('changePwTitle'),
           subtitle: t('changePwSub'),
           onTap: _openChangeMasterPasswordSheet,
+        ),
+        const SizedBox(height: 12),
+        _ActionCard(
+          key: const Key('settings_keyfile_card'),
+          icon: Icons.vpn_key_outlined,
+          title: t('settingKeyfileTitle'),
+          subtitle: widget.controller.keyfileEnabled &&
+                  (widget.controller.keyfileHashHint?.isNotEmpty ?? false)
+              ? '${t('settingKeyfileSub')} (#${widget.controller.keyfileHashHint})'
+              : t('settingKeyfileSub'),
+          badgeLabel: t(
+            widget.controller.keyfileEnabled
+                ? 'keyfileBadgeOn'
+                : 'keyfileBadgeOff',
+          ),
+          badgeColor: widget.controller.keyfileEnabled
+              ? colors.accent
+              : colors.muted,
+          badgeTint: widget.controller.keyfileEnabled
+              ? colors.accentTint
+              : colors.paper,
+          onTap: _openVaultKeyfileDialog,
+        ),
+        const SizedBox(height: 12),
+        _ActionCard(
+          key: const Key('settings_kdf_card'),
+          icon: Icons.shield_outlined,
+          title: t('settingKdfTitle'),
+          subtitle: t('settingKdfSub'),
+          badgeLabel:
+              '${widget.controller.vaultFormat} · ${widget.controller.activeKdfMemoryKiB ~/ 1024} MB · t=${widget.controller.activeKdfIterations}',
+          badgeColor: widget.controller.vaultFormat == 'v2'
+              ? colors.accent
+              : colors.muted,
+          badgeTint: widget.controller.vaultFormat == 'v2'
+              ? colors.accentTint
+              : colors.paper,
+          onTap: _openKdfCalibrationSheet,
         ),
         const SizedBox(height: 12),
         _ActionCard(
@@ -1284,6 +1328,289 @@ class _VaultScreenState extends State<VaultScreen> {
         const SizedBox(height: 32),
       ],
     );
+  }
+
+  Future<String?> _promptMasterPasswordConfirm({
+    required String title,
+    required String message,
+  }) async {
+    final ctrl = TextEditingController();
+    final t = widget.i18n.t;
+    var obscure = true;
+    try {
+      return await showFuinDialog<String>(
+        context: context,
+        builder: (BuildContext dialogCtx) {
+          return StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setLocalState) {
+              final colors = ctx.fuin;
+              return Material(
+                color: colors.paper,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(color: colors.border),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: colors.text,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.4,
+                          color: colors.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: ctrl,
+                        obscureText: obscure,
+                        autofocus: true,
+                        style: FuinTypography.mono(
+                          fontSize: 14,
+                          color: colors.text,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: t('lockMasterPwPh'),
+                          hintStyle: TextStyle(color: colors.placeholder),
+                          filled: true,
+                          fillColor: colors.bg,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(6),
+                            borderSide: BorderSide(color: colors.border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(6),
+                            borderSide: BorderSide(color: colors.border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(6),
+                            borderSide: BorderSide(color: colors.accent),
+                          ),
+                          suffixIcon: IconButton(
+                            tooltip: t(obscure ? 'btnShow' : 'btnHide'),
+                            onPressed: () =>
+                                setLocalState(() => obscure = !obscure),
+                            icon: Icon(
+                              obscure
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              size: 18,
+                              color: colors.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(42),
+                                foregroundColor: colors.text,
+                                side: BorderSide(color: colors.border),
+                              ),
+                              onPressed: () => Navigator.of(dialogCtx).pop(),
+                              child: Text(t('btnCancel')),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(42),
+                                backgroundColor: colors.accent,
+                                foregroundColor: colors.bg,
+                              ),
+                              onPressed: () =>
+                                  Navigator.of(dialogCtx).pop(ctrl.text),
+                              child: Text(t('btnOk')),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      ctrl.dispose();
+    }
+  }
+
+  Future<void> _openVaultKeyfileDialog() async {
+    final t = widget.i18n.t;
+    if (widget.controller.keyfileEnabled) {
+      final pw = await _promptMasterPasswordConfirm(
+        title: t('btnKeyfileDisable'),
+        message: t('promptKeyfileDisableConfirm'),
+      );
+      if (!mounted || pw == null || pw.isEmpty) return;
+      final res = await widget.controller.disableVaultKeyfile(
+        currentPassword: pw,
+      );
+      if (!mounted) return;
+      FuinToastHost.show(
+        context,
+        res == 'ok' ? t('toastKeyfileDisabled') : t('toastKeyfileError'),
+      );
+      return;
+    }
+
+    final mode = await showFuinDialog<String>(
+      context: context,
+      builder: (BuildContext dialogCtx) {
+        final colors = dialogCtx.fuin;
+        return Material(
+          color: colors.paper,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: colors.border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  t('settingKeyfileTitle'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: colors.text,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  t('settingKeyfileSub'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: colors.muted,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    backgroundColor: colors.accent,
+                    foregroundColor: colors.bg,
+                  ),
+                  onPressed: () => Navigator.of(dialogCtx).pop('generate'),
+                  icon: const Icon(Icons.add_moderator_outlined, size: 18),
+                  label: Text(t('btnKeyfileGenerateEnable')),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    foregroundColor: colors.text,
+                    backgroundColor: colors.card,
+                    side: BorderSide(color: colors.border),
+                  ),
+                  onPressed: () => Navigator.of(dialogCtx).pop('existing'),
+                  icon: const Icon(Icons.file_open_outlined, size: 18),
+                  label: Text(t('btnKeyfileExistingEnable')),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  child: Text(
+                    t('btnCancel'),
+                    style: TextStyle(color: colors.muted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || mode == null) return;
+
+    Uint8List? keyBytes;
+    String? hashHint;
+    try {
+      if (mode == 'generate') {
+        final gen = await KeyfileService.generateKeyxXml();
+        keyBytes = gen.keyBytes;
+        hashHint = gen.hashHint;
+        final xmlBytes = Uint8List.fromList(utf8.encode(gen.xml));
+        bool saved;
+        try {
+          saved = await FuinNativeBridge.saveExportBytes(
+            fileName: 'fuin-vault.keyx',
+            bytes: xmlBytes,
+          );
+        } finally {
+          FuinCrypto.zeroize(xmlBytes);
+        }
+        if (!mounted) return;
+        if (!saved) {
+          FuinToastHost.show(context, t('toastKeyfileSaveFailed'));
+          return;
+        }
+      } else {
+        final picked = await FuinNativeBridge.pickFile();
+        if (!mounted || picked == null) return;
+        final rawPicked = picked.resolvedBytes;
+        ParsedKeyfile parsed;
+        try {
+          parsed = await KeyfileService.parseKeyfileBytes(rawPicked);
+        } finally {
+          FuinCrypto.zeroize(rawPicked);
+        }
+        keyBytes = parsed.keyBytes;
+        hashHint = parsed.hashHint;
+      }
+
+      if (!mounted) return;
+      final pw = await _promptMasterPasswordConfirm(
+        title: t('settingKeyfileTitle'),
+        message: t('promptKeyfileEnableConfirm'),
+      );
+      if (!mounted || pw == null || pw.isEmpty) return;
+
+      final res = await widget.controller.enableVaultKeyfile(
+        currentPassword: pw,
+        keyfileBytes: keyBytes,
+        hashHint: hashHint,
+      );
+      if (!mounted) return;
+      FuinToastHost.show(
+        context,
+        res == 'ok'
+            ? t('toastKeyfileEnabled', <String, String>{'hash': hashHint})
+            : t('toastKeyfileError'),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      FuinToastHost.show(context, t('toastKeyfileInvalid'));
+    } finally {
+      FuinCrypto.zeroize(keyBytes);
+    }
   }
 
   Future<void> _openUpdateChecker() async {
@@ -1514,6 +1841,222 @@ class _VaultScreenState extends State<VaultScreen> {
       if (mounted) {
         setState(() => _checkingUpdates = false);
       }
+    }
+  }
+
+  Future<void> _openKdfCalibrationSheet() async {
+    final t = widget.i18n.t;
+    final pwCtrl = TextEditingController();
+    double targetSec = 1.0;
+    bool calibrating = false;
+    bool applying = false;
+    bool obscurePw = true;
+    String? errorMsg;
+    VaultV2CalibrationResult? preview;
+
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: context.fuin.paper,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        builder: (sheetCtx) {
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final colors = ctx.fuin;
+              final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + bottomInset),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      t('settingKdfTitle'),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: colors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      t('settingKdfSub'),
+                      style: TextStyle(fontSize: 12.5, color: colors.muted),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Slider(
+                            key: const Key('kdf_target_slider'),
+                            value: targetSec,
+                            min: 0.5,
+                            max: 10.0,
+                            divisions: 19,
+                            activeColor: colors.accent,
+                            onChanged: (calibrating || applying)
+                                ? null
+                                : (v) => setSheetState(() {
+                                      targetSec = v;
+                                      preview = null;
+                                      errorMsg = null;
+                                    }),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 58,
+                          child: Text(
+                            t('kdfSecUnit', <String, String>{
+                              's': targetSec.toStringAsFixed(1),
+                            }),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: colors.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (preview != null) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Text(
+                        t('kdfPreviewText', <String, String>{
+                          'm': '${preview!.m ~/ 1024}',
+                          't': '${preview!.t}',
+                          'p': '${preview!.p}',
+                          'ms': '${preview!.measuredMs}',
+                        }),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: colors.accent,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      key: const Key('btn_kdf_calibrate'),
+                      onPressed: (calibrating || applying)
+                          ? null
+                          : () async {
+                              setSheetState(() {
+                                calibrating = true;
+                                errorMsg = null;
+                              });
+                              try {
+                                final res = await widget.controller
+                                    .calibrateArgon2id(
+                                  targetMs: (targetSec * 1000).round(),
+                                );
+                                if (!sheetCtx.mounted) return;
+                                setSheetState(() {
+                                  preview = res;
+                                  calibrating = false;
+                                });
+                                if (mounted) {
+                                  FuinToastHost.show(
+                                    context,
+                                    t('toastKdfCalibrated'),
+                                  );
+                                }
+                              } catch (_) {
+                                if (!sheetCtx.mounted) return;
+                                setSheetState(() {
+                                  calibrating = false;
+                                  errorMsg = t('toastKdfError');
+                                });
+                              }
+                            },
+                      child: Text(
+                        calibrating ? t('kdfCalibrating') : t('btnKdfCalibrate'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('kdf_confirm_pw_input'),
+                      controller: pwCtrl,
+                      obscureText: obscurePw,
+                      enabled: preview != null && !applying && !calibrating,
+                      decoration: InputDecoration(
+                        labelText: t('kdfPromptApply'),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscurePw
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                          onPressed: () =>
+                              setSheetState(() => obscurePw = !obscurePw),
+                        ),
+                      ),
+                    ),
+                    if (errorMsg != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        errorMsg!,
+                        style: TextStyle(fontSize: 12, color: colors.red),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      key: const Key('btn_kdf_apply'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: colors.accent,
+                      ),
+                      onPressed: (preview == null || calibrating || applying)
+                          ? null
+                          : () async {
+                              final pw = pwCtrl.text;
+                              if (pw.isEmpty) {
+                                setSheetState(
+                                    () => errorMsg = t('toastWrongPassword'));
+                                return;
+                              }
+                              setSheetState(() {
+                                applying = true;
+                                errorMsg = null;
+                              });
+                              final chosen = preview!;
+                              final ok =
+                                  await widget.controller.applyArgon2idKdf(
+                                currentPassword: pw,
+                                memoryKiB: chosen.m,
+                                iterations: chosen.t,
+                                parallelism: chosen.p,
+                              );
+                              if (!sheetCtx.mounted) return;
+                              if (ok) {
+                                Navigator.of(sheetCtx).pop();
+                                if (mounted) {
+                                  FuinToastHost.show(
+                                    context,
+                                    t('toastKdfApplied'),
+                                  );
+                                }
+                              } else {
+                                setSheetState(() {
+                                  applying = false;
+                                  errorMsg = t('toastWrongPassword');
+                                });
+                              }
+                            },
+                      child: Text(t('btnKdfApply')),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      pwCtrl.dispose();
     }
   }
 

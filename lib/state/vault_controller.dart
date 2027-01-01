@@ -8,13 +8,17 @@ import 'package:material_ui/material_ui.dart';
 import '../crypto/fuin_crypto.dart';
 import '../crypto/recovery_service.dart';
 import '../crypto/session_security.dart';
+import '../crypto/vault_format_v2.dart';
 import '../i18n/fuin_i18n.dart';
 import '../models/vault_entry.dart';
 import '../services/autofill_merge.dart';
+import '../services/attachment_service.dart';
 import '../services/clipboard_service.dart';
 import '../services/kdbx_service.dart';
+import '../services/keyfile_service.dart';
 import '../services/lan_sync_service.dart';
 import '../services/native_bridge.dart';
+import '../services/one_pux_importer.dart';
 import '../services/sync_merge.dart';
 import '../services/vault_health.dart';
 import '../services/vault_importer.dart';
@@ -89,6 +93,17 @@ class FuinVaultController extends ChangeNotifier {
   bool _busy = false;
   bool _hasVault = false;
   bool _hasRecoveryKey = false;
+  bool _keyfileEnabled = false;
+  String? _keyfileHashHint;
+  String _vaultFormat = 'v1';
+  int _activeKdfMemoryKiB = VaultFormatV2.minMemoryKiB;
+  int _activeKdfIterations = VaultFormatV2.minTimeCost;
+  int _activeKdfParallelism = VaultFormatV2.minParallelism;
+  Uint8List? _pendingKeyfileBytes;
+  String? _pendingKeyfileName;
+  String? _pendingKeyfileHashHint;
+  Uint8List? _activeKeyfileBytes;
+  String? _lastUnlockErrorCode;
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
   String _biometricSecurityLevel = 'none';
@@ -125,6 +140,13 @@ class FuinVaultController extends ChangeNotifier {
   bool get busy => _busy;
   bool get hasVault => _hasVault;
   bool get hasRecoveryKey => _hasRecoveryKey;
+  bool get keyfileEnabled => _keyfileEnabled;
+  String? get keyfileHashHint => _keyfileHashHint;
+  bool get hasPendingKeyfile =>
+      _pendingKeyfileBytes != null && _pendingKeyfileBytes!.length == 32;
+  String? get pendingKeyfileName => _pendingKeyfileName;
+  String? get pendingKeyfileHashHint => _pendingKeyfileHashHint;
+  String? get lastUnlockErrorCode => _lastUnlockErrorCode;
   bool get biometricAvailable => _biometricAvailable;
   bool get biometricEnabled => _biometricEnabled;
   String get biometricSecurityLevel => _biometricSecurityLevel;
@@ -136,6 +158,10 @@ class FuinVaultController extends ChangeNotifier {
   LanPairingInfo? get pairedDevice => _pairedDevice;
   FuinAppMode get mode => _mode;
   int get autoLockMinutes => _autoLockMinutes;
+  String get vaultFormat => _vaultFormat;
+  int get activeKdfMemoryKiB => _activeKdfMemoryKiB;
+  int get activeKdfIterations => _activeKdfIterations;
+  int get activeKdfParallelism => _activeKdfParallelism;
   List<String> get categories => _categories;
   List<VaultEntry> get entries => _entries;
   VaultHealthMetrics get healthMetrics => _healthMetrics;
@@ -161,6 +187,70 @@ class FuinVaultController extends ChangeNotifier {
   void _clearMasterPassword() {
     FuinCrypto.zeroize(_masterPasswordBytes);
     _masterPasswordBytes = null;
+  }
+
+  void clearPendingVaultKeyfile() {
+    FuinCrypto.zeroize(_pendingKeyfileBytes);
+    _pendingKeyfileBytes = null;
+    _pendingKeyfileName = null;
+    _pendingKeyfileHashHint = null;
+    notifyListeners();
+  }
+
+  void _clearAllKeyfileMemory() {
+    FuinCrypto.zeroize(_pendingKeyfileBytes);
+    _pendingKeyfileBytes = null;
+    _pendingKeyfileName = null;
+    _pendingKeyfileHashHint = null;
+    FuinCrypto.zeroize(_activeKeyfileBytes);
+    _activeKeyfileBytes = null;
+  }
+
+  /// Parses & stages a `.keyx`/`.key` file on the lock screen (RAM-only).
+  /// Returns `'ok'`, `'hash_mismatch'`, or `'invalid'`.
+  Future<String> selectPendingVaultKeyfile({
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    try {
+      final parsed = await KeyfileService.parseKeyfileBytes(bytes);
+      if (_keyfileEnabled &&
+          _keyfileHashHint != null &&
+          parsed.hashHint.toUpperCase() != _keyfileHashHint!.toUpperCase()) {
+        FuinCrypto.zeroize(parsed.keyBytes);
+        return 'hash_mismatch';
+      }
+      FuinCrypto.zeroize(_pendingKeyfileBytes);
+      _pendingKeyfileBytes = parsed.keyBytes;
+      _pendingKeyfileName = fileName;
+      _pendingKeyfileHashHint = parsed.hashHint;
+      notifyListeners();
+      return 'ok';
+    } catch (_) {
+      return 'invalid';
+    }
+  }
+
+  /// Returns a freshly allocated secret buffer for Argon2id vault key derivation.
+  /// Caller MUST call `FuinCrypto.zeroize` on the returned buffer.
+  Future<Uint8List> _deriveVaultSecretBytes(
+    Uint8List passwordBytes, {
+    Uint8List? keyfileBytesOverride,
+    bool? useKeyfileOverride,
+  }) async {
+    final useKf = useKeyfileOverride ?? _keyfileEnabled;
+    if (!useKf) {
+      return Uint8List.fromList(passwordBytes);
+    }
+    final kfBytes =
+        keyfileBytesOverride ?? _activeKeyfileBytes ?? _pendingKeyfileBytes;
+    if (kfBytes == null || kfBytes.length != 32) {
+      throw const KeyfileException(
+        'KEYFILE_REQUIRED',
+        code: 'keyfile_required',
+      );
+    }
+    return KeyfileService.combineMasterAndKeyfileBytes(passwordBytes, kfBytes);
   }
 
   int get lockoutSecondsRemaining {
@@ -258,6 +348,9 @@ class FuinVaultController extends ChangeNotifier {
 
       final vaultContent = await _storage.loadVault();
       _hasVault = vaultContent != null && vaultContent.isNotEmpty;
+      final kfMeta = await _storage.loadKeyfileMeta();
+      _keyfileEnabled = kfMeta.enabled;
+      _keyfileHashHint = kfMeta.hashHint;
       _hasRecoveryKey = await _recovery.hasStoredRecoveryKey();
       _pairedDevice = await _lanSync.getPairingInfo();
       await refreshPlatformStatus(notify: false);
@@ -270,9 +363,9 @@ class FuinVaultController extends ChangeNotifier {
     try {
       final bioStatus = await _biometricBridge.getStatus();
       _biometricAvailable = bioStatus.available;
-      _biometricEnabled = bioStatus.enrolled;
-      _biometricSecurityLevel = bioStatus.securityLevel;
-      _biometricRebootRequired = bioStatus.rebootRequired;
+      _biometricEnabled = !_keyfileEnabled && bioStatus.enrolled;
+      _biometricSecurityLevel = _keyfileEnabled ? 'none' : bioStatus.securityLevel;
+      _biometricRebootRequired = !_keyfileEnabled && bioStatus.rebootRequired;
       _autofillEnabled = await FuinNativeBridge.isAutofillEnabled();
       _passkeyEnabled = await FuinNativeBridge.isPasskeyProviderEnabled();
       if (_biometricAvailable) {
@@ -354,6 +447,7 @@ class FuinVaultController extends ChangeNotifier {
       return true;
     }
 
+    if (_keyfileEnabled) return false;
     final pwBytes = _masterPasswordBytes;
     if (pwBytes == null || pwBytes.isEmpty || !_biometricAvailable) return false;
 
@@ -379,6 +473,7 @@ class FuinVaultController extends ChangeNotifier {
   }) async {
     if (_busy ||
         lockoutSecondsRemaining > 0 ||
+        _keyfileEnabled ||
         !_biometricAvailable ||
         !_biometricEnabled) {
       return false;
@@ -464,9 +559,28 @@ class FuinVaultController extends ChangeNotifier {
     bool isManualPasswordEntry = false,
   }) async {
     if (_busy || lockoutSecondsRemaining > 0) return false;
+    _lastUnlockErrorCode = null;
+
+    if (_keyfileEnabled) {
+      if (_pendingKeyfileBytes == null || _pendingKeyfileBytes!.length != 32) {
+        _lastUnlockErrorCode = 'keyfile_required';
+        notifyListeners();
+        return false;
+      }
+      if (_keyfileHashHint != null &&
+          _pendingKeyfileHashHint != null &&
+          _pendingKeyfileHashHint!.toUpperCase() !=
+              _keyfileHashHint!.toUpperCase()) {
+        _lastUnlockErrorCode = 'keyfile_mismatch';
+        notifyListeners();
+        return false;
+      }
+    }
+
     _busy = true;
     notifyListeners();
 
+    Uint8List? vaultSecretBytes;
     try {
       final b64 = await _storage.loadVault();
       if (b64 == null || b64.isEmpty) {
@@ -474,8 +588,21 @@ class FuinVaultController extends ChangeNotifier {
         return false;
       }
 
+      vaultSecretBytes = await _deriveVaultSecretBytes(passwordBytes);
+      if (VaultFormatV2.isVaultV2Envelope(b64)) {
+        final env = VaultFormatV2.parseEnvelope(b64);
+        _vaultFormat = 'v2';
+        _activeKdfMemoryKiB = env.kdf.m;
+        _activeKdfIterations = env.kdf.t;
+        _activeKdfParallelism = env.kdf.p;
+      } else {
+        _vaultFormat = 'v1';
+        _activeKdfMemoryKiB = VaultFormatV2.minMemoryKiB;
+        _activeKdfIterations = VaultFormatV2.minTimeCost;
+        _activeKdfParallelism = VaultFormatV2.minParallelism;
+      }
       final jsonStr =
-          await FuinCrypto.decryptLocalVaultBytes(b64, passwordBytes);
+          await FuinCrypto.decryptLocalVaultBytes(b64, vaultSecretBytes);
       final parsed = jsonDecode(jsonStr);
       if (parsed is! Map) {
         throw const FormatException('Invalid vault JSON');
@@ -499,6 +626,14 @@ class FuinVaultController extends ChangeNotifier {
       );
 
       _setMasterPasswordBytes(passwordBytes);
+      if (_keyfileEnabled && _pendingKeyfileBytes != null) {
+        FuinCrypto.zeroize(_activeKeyfileBytes);
+        _activeKeyfileBytes = Uint8List.fromList(_pendingKeyfileBytes!);
+        FuinCrypto.zeroize(_pendingKeyfileBytes);
+        _pendingKeyfileBytes = null;
+        _pendingKeyfileName = null;
+        _pendingKeyfileHashHint = null;
+      }
       _categories = vaultData.categories;
       _entries = protectedMaps.map(VaultEntry.fromMap).toList();
       _hasVault = true;
@@ -520,9 +655,11 @@ class FuinVaultController extends ChangeNotifier {
       unawaited(_syncToAndroidAutofill(plainEntries));
       return true;
     } catch (_) {
+      _lastUnlockErrorCode = 'wrong_password';
       await _recordFailedUnlock();
       return false;
     } finally {
+      FuinCrypto.zeroize(vaultSecretBytes);
       _busy = false;
       notifyListeners();
     }
@@ -760,6 +897,11 @@ class FuinVaultController extends ChangeNotifier {
     unawaited(_clipboard.clearNow());
     unawaited(FuinNativeBridge.lockAutofillSession());
     _clearMasterPassword();
+    _clearAllKeyfileMemory();
+    _vaultFormat = 'v1';
+    _activeKdfMemoryKiB = VaultFormatV2.minMemoryKiB;
+    _activeKdfIterations = VaultFormatV2.minTimeCost;
+    _activeKdfParallelism = VaultFormatV2.minParallelism;
     _categories = const <String>[];
     _entries = const <VaultEntry>[];
     _mode = FuinAppMode.lock;
@@ -838,6 +980,19 @@ class FuinVaultController extends ChangeNotifier {
     return _session.memDecrypt(encOrPlain);
   }
 
+  Future<VaultAttachment> protectAttachment(VaultAttachment plain) async {
+    final encData = await _session.memEncrypt(plain.data);
+    return VaultAttachment(
+      id: plain.id,
+      name: plain.name,
+      mime: plain.mime,
+      size: plain.size,
+      sha256: plain.sha256,
+      addedAt: plain.addedAt,
+      data: encData,
+    );
+  }
+
   Future<bool> verifyCurrentPassword(String candidate) async {
     final current = _masterPasswordBytes;
     if (current == null || current.isEmpty) return false;
@@ -860,6 +1015,20 @@ class FuinVaultController extends ChangeNotifier {
 
     final existingIdx = _entries.indexWhere((e) => e.id == cleanId);
     final existing = existingIdx >= 0 ? _entries[existingIdx] : null;
+
+    if (plainEntry.attachments.isNotEmpty) {
+      final otherBytes = AttachmentService.computeVaultAttachmentBytes(
+        _entries.map((e) => e.toMap()),
+        excludeEntryId: cleanId,
+      );
+      final incomingBytes = plainEntry.attachments
+          .take(AttachmentService.maxAttachmentsPerEntry)
+          .fold<int>(0, (s, a) => s + (a.size > 0 ? a.size : 0));
+      if (otherBytes + incomingBytes >
+          AttachmentService.maxVaultAttachmentBytes) {
+        return false;
+      }
+    }
 
     var updatedHistory = List<VaultPasswordHistoryItem>.from(plainEntry.history);
     if (existing != null && plainEntry.isLogin) {
@@ -940,6 +1109,20 @@ class FuinVaultController extends ChangeNotifier {
   }
 
   Future<bool> restoreEntry(String id) async {
+    final targetIdx = _entries.indexWhere((e) => e.id == id);
+    if (targetIdx >= 0 && _entries[targetIdx].attachments.isNotEmpty) {
+      final otherBytes = AttachmentService.computeVaultAttachmentBytes(
+        _entries.map((e) => e.toMap()),
+        excludeEntryId: id,
+      );
+      final restoreBytes = _entries[targetIdx]
+          .attachments
+          .fold<int>(0, (s, a) => s + (a.size > 0 ? a.size : 0));
+      if (otherBytes + restoreBytes >
+          AttachmentService.maxVaultAttachmentBytes) {
+        return false;
+      }
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final nextEntries = _entries.map((e) {
       if (e.id != id) return e;
@@ -989,9 +1172,13 @@ class FuinVaultController extends ChangeNotifier {
         _entries.map((e) => e.toMap()).toList(),
       );
       final response = await _lanSync.performLanSync(plainMaps);
+      final verifiedRemote =
+          await AttachmentService.sanitizeEntryAttachmentsAsync(
+        response.entries,
+      );
       final merged = SyncMergeEngine.mergeVaultEntries(
         plainMaps,
-        response.entries,
+        verifiedRemote,
         preferRemoteId: true,
       );
 
@@ -1048,6 +1235,7 @@ class FuinVaultController extends ChangeNotifier {
 
   Future<Uint8List> buildKdbxBackupBytes(
     String kdbxPassword, {
+    Uint8List? keyFileBytes,
     int memoryBytes = 64 * 1024 * 1024,
     int iterations = 3,
   }) {
@@ -1062,14 +1250,21 @@ class FuinVaultController extends ChangeNotifier {
       return KdbxService.exportKdbx4(
         plainEntries,
         kdbxPassword,
+        keyFileBytes: keyFileBytes,
         memoryBytes: memoryBytes,
         iterations: iterations,
       );
     });
   }
 
-  Future<bool> exportKdbxBackup({required String password}) async {
-    final bytes = await buildKdbxBackupBytes(password);
+  Future<bool> exportKdbxBackup({
+    required String password,
+    Uint8List? keyFileBytes,
+  }) async {
+    final bytes = await buildKdbxBackupBytes(
+      password,
+      keyFileBytes: keyFileBytes,
+    );
     final now = DateTime.now();
     final stamp =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
@@ -1082,20 +1277,27 @@ class FuinVaultController extends ChangeNotifier {
   Future<VaultImportSummary> importKdbxBackup({
     required Uint8List bytes,
     required String password,
+    Uint8List? keyFileBytes,
   }) {
     return _runCriticalOp(() async {
       if (!_session.isSessionActive) {
         throw const VaultImportException('Kasa kilitli.');
       }
-      if (password.isEmpty) {
-        throw const VaultImportException('KeePass (.kdbx) parolası gerekli.');
+      if (password.isEmpty && keyFileBytes == null) {
+        throw const VaultImportException(
+          'KeePass (.kdbx) parolası veya anahtar dosyası gerekli.',
+        );
       }
 
       final plainMaps = await _session.unprotectEntries(
         _entries.map((e) => e.toMap()).toList(),
       );
       final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
-      final candidates = await KdbxService.importKdbx4(bytes, password);
+      final candidates = await KdbxService.importKdbx4(
+        bytes,
+        password,
+        keyFileBytes: keyFileBytes,
+      );
 
       final seen = <String>{
         for (final e in plainEntries)
@@ -1116,6 +1318,24 @@ class FuinVaultController extends ChangeNotifier {
       }
 
       if (added.isNotEmpty) {
+        final existingBytes = AttachmentService.computeVaultAttachmentBytes(
+          plainMaps,
+        );
+        final incomingBytes = added.fold<int>(
+          0,
+          (sum, e) =>
+              sum +
+              e.attachments.fold<int>(
+                0,
+                (s, a) => s + (a.size > 0 ? a.size : 0),
+              ),
+        );
+        if (existingBytes + incomingBytes >
+            AttachmentService.maxVaultAttachmentBytes) {
+          throw const VaultImportException(
+            'Toplam kasa dosya eki sınırı (8 MB) aşılıyor.',
+          );
+        }
         final combined = <VaultEntry>[...added, ...plainEntries];
         final protectedMaps = await _session.protectEntries(
           combined.map((e) => e.toMap()).toList(),
@@ -1134,6 +1354,64 @@ class FuinVaultController extends ChangeNotifier {
         format: 'kdbx4',
         importedCount: added.length,
         skippedCount: skipped,
+      );
+    });
+  }
+
+  Future<VaultImportSummary> importOnePuxBackup({
+    required Uint8List bytes,
+  }) {
+    return _runCriticalOp(() async {
+      if (!_hasMasterPassword || !_session.isSessionActive) {
+        throw const VaultImportException('Kasa kilitli.');
+      }
+
+      final plainMaps = await _session.unprotectEntries(
+        _entries.map((e) => e.toMap()).toList(),
+      );
+      final plainEntries = plainMaps.map(VaultEntry.fromMap).toList();
+      final res = await OnePuxImporter.importFromBytes(
+        bytes,
+        existingEntries: plainEntries,
+      );
+
+      if (res.entries.isNotEmpty) {
+        final existingBytes = AttachmentService.computeVaultAttachmentBytes(
+          plainMaps,
+        );
+        final incomingBytes = res.entries.fold<int>(
+          0,
+          (sum, e) =>
+              sum +
+              e.attachments.fold<int>(
+                0,
+                (s, a) => s + (a.size > 0 ? a.size : 0),
+              ),
+        );
+        if (existingBytes + incomingBytes >
+            AttachmentService.maxVaultAttachmentBytes) {
+          throw const VaultImportException(
+            'Toplam kasa dosya eki sınırı (8 MB) aşılıyor.',
+          );
+        }
+        final combined = <VaultEntry>[...res.entries, ...plainEntries];
+        final protectedMaps = await _session.protectEntries(
+          combined.map((e) => e.toMap()).toList(),
+        );
+        final ok = await _commitEntriesOptimistic(
+          protectedMaps.map(VaultEntry.fromMap).toList(),
+        );
+        if (!ok) {
+          throw const VaultImportException(
+            'İçe aktarılan veriler kaydedilemedi.',
+          );
+        }
+      }
+
+      return VaultImportSummary(
+        format: res.format,
+        importedCount: res.entries.length,
+        skippedCount: res.skippedCount,
       );
     });
   }
@@ -1173,7 +1451,10 @@ class FuinVaultController extends ChangeNotifier {
             .whereType<Map>()
             .map((m) => Map<String, dynamic>.from(m))
             .toList();
-        final merged = SyncMergeEngine.mergeVaultEntries(plainMaps, remoteMaps);
+        final verifiedRemote =
+            await AttachmentService.sanitizeEntryAttachmentsAsync(remoteMaps);
+        final merged =
+            SyncMergeEngine.mergeVaultEntries(plainMaps, verifiedRemote);
         final protectedMaps =
             await _session.protectEntries(merged.mergedEntries);
         final ok = await _commitEntriesOptimistic(
@@ -1188,6 +1469,50 @@ class FuinVaultController extends ChangeNotifier {
           format: 'fuin_backup',
           importedCount: merged.stats.addedFromRemote,
           skippedCount: merged.stats.identicalMatches,
+        );
+      }
+
+      if (VaultImporter.detectFormat(content) == '1password_1pux_json') {
+        final res = await OnePuxImporter.parseExportData(
+          content,
+          existingEntries: plainEntries,
+        );
+        if (res.entries.isNotEmpty) {
+          final existingBytes = AttachmentService.computeVaultAttachmentBytes(
+            plainMaps,
+          );
+          final incomingBytes = res.entries.fold<int>(
+            0,
+            (sum, e) =>
+                sum +
+                e.attachments.fold<int>(
+                  0,
+                  (s, a) => s + (a.size > 0 ? a.size : 0),
+                ),
+          );
+          if (existingBytes + incomingBytes >
+              AttachmentService.maxVaultAttachmentBytes) {
+            throw const VaultImportException(
+              'Toplam kasa dosya eki sınırı (8 MB) aşılıyor.',
+            );
+          }
+          final combined = <VaultEntry>[...res.entries, ...plainEntries];
+          final protectedMaps = await _session.protectEntries(
+            combined.map((e) => e.toMap()).toList(),
+          );
+          final ok = await _commitEntriesOptimistic(
+            protectedMaps.map(VaultEntry.fromMap).toList(),
+          );
+          if (!ok) {
+            throw const VaultImportException(
+              'İçe aktarılan veriler kaydedilemedi.',
+            );
+          }
+        }
+        return VaultImportSummary(
+          format: res.format,
+          importedCount: res.entries.length,
+          skippedCount: res.skippedCount,
         );
       }
 
@@ -1223,7 +1548,9 @@ class FuinVaultController extends ChangeNotifier {
     try {
       final m = jsonDecode(trimmed);
       return m is Map &&
-          (m['format'] == 'fuin-encrypted-backup' || m['ciphertext'] is String);
+          (m['format'] == 'fuin-encrypted-backup' ||
+              m['format'] == 'fuin-vault-v2' ||
+              m['ciphertext'] is String);
     } catch (_) {
       return false;
     }
@@ -1269,12 +1596,97 @@ class FuinVaultController extends ChangeNotifier {
     return completer.future;
   }
 
+  Future<String> _encryptLocalVaultWithActiveFormat(
+    String vaultJson,
+    Uint8List secretBytes, {
+    bool? keyfileOverride,
+  }) {
+    if (_vaultFormat == 'v2') {
+      return VaultFormatV2.createEnvelopeBytes(
+        vaultJson,
+        secretBytes,
+        m: _activeKdfMemoryKiB,
+        t: _activeKdfIterations,
+        p: _activeKdfParallelism,
+        keyfile: keyfileOverride ?? _keyfileEnabled,
+      );
+    }
+    return FuinCrypto.encryptLocalVaultBytes(vaultJson, secretBytes);
+  }
+
+  Future<VaultV2CalibrationResult> calibrateArgon2id({
+    required int targetMs,
+  }) {
+    return VaultFormatV2.calibrateArgon2idTarget(targetMs: targetMs);
+  }
+
+  Future<bool> applyArgon2idKdf({
+    required String currentPassword,
+    required int memoryKiB,
+    required int iterations,
+    required int parallelism,
+  }) {
+    return _runCriticalOp(() async {
+      if (!_session.isSessionActive || _busy) return false;
+      VaultFormatV2.validateKdfBounds(memoryKiB, iterations, parallelism);
+      if (!await verifyCurrentPassword(currentPassword)) {
+        return false;
+      }
+
+      _busy = true;
+      notifyListeners();
+      Uint8List? pwBytes;
+      Uint8List? vaultSecretBytes;
+      try {
+        final onDisk = await _storage.loadVault();
+        if (onDisk == null || onDisk.isEmpty) return false;
+        pwBytes = Uint8List.fromList(utf8.encode(currentPassword));
+        vaultSecretBytes = await _deriveVaultSecretBytes(pwBytes);
+        await FuinCrypto.decryptLocalVaultBytes(onDisk, vaultSecretBytes);
+
+        final plainMaps = await _session.unprotectEntries(
+          _entries.map((e) => e.toMap()).toList(),
+        );
+        final vaultJson = jsonEncode(<String, dynamic>{
+          'type': 'fuin/vault',
+          'categories': _categories,
+          'entries': plainMaps,
+        });
+        final encrypted = await VaultFormatV2.createEnvelopeBytes(
+          vaultJson,
+          vaultSecretBytes,
+          m: memoryKiB,
+          t: iterations,
+          p: parallelism,
+          keyfile: _keyfileEnabled,
+        );
+        await _storage.saveVault(encrypted);
+        await _storage.saveVaultBackup(encrypted);
+        await _storage.setHasLocalEdits(true);
+
+        _vaultFormat = 'v2';
+        _activeKdfMemoryKiB = memoryKiB;
+        _activeKdfIterations = iterations;
+        _activeKdfParallelism = parallelism;
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        FuinCrypto.zeroize(pwBytes);
+        FuinCrypto.zeroize(vaultSecretBytes);
+        _busy = false;
+        notifyListeners();
+      }
+    });
+  }
+
   Future<bool> _persistNow(List<VaultEntry> snapshotEntries) {
     return _runCriticalOp(() async {
       final pwBytes = _masterPasswordBytes;
       if (pwBytes == null || pwBytes.isEmpty || !_session.isSessionActive) {
         return false;
       }
+      Uint8List? vaultSecretBytes;
       try {
         final plainMaps = await _session.unprotectEntries(
           snapshotEntries.map((e) => e.toMap()).toList(),
@@ -1284,14 +1696,19 @@ class FuinVaultController extends ChangeNotifier {
           'categories': _categories,
           'entries': plainMaps,
         });
-        final encrypted =
-            await FuinCrypto.encryptLocalVaultBytes(vaultJson, pwBytes);
+        vaultSecretBytes = await _deriveVaultSecretBytes(pwBytes);
+        final encrypted = await _encryptLocalVaultWithActiveFormat(
+          vaultJson,
+          vaultSecretBytes,
+        );
         await _storage.saveVault(encrypted);
         await _storage.saveVaultBackup(encrypted);
         await _storage.setHasLocalEdits(true);
         return true;
       } catch (_) {
         return false;
+      } finally {
+        FuinCrypto.zeroize(vaultSecretBytes);
       }
     });
   }
@@ -1308,10 +1725,17 @@ class FuinVaultController extends ChangeNotifier {
 
       _busy = true;
       notifyListeners();
+      Uint8List? oldPwBytes;
+      Uint8List? newPwBytes;
+      Uint8List? oldSecretBytes;
+      Uint8List? newSecretBytes;
       try {
         final currentDisk = await _storage.loadVault();
         if (currentDisk == null) return null;
-        await FuinCrypto.decryptLocalVault(currentDisk, currentPassword);
+        oldPwBytes = Uint8List.fromList(utf8.encode(currentPassword));
+        newPwBytes = Uint8List.fromList(utf8.encode(newPassword));
+        oldSecretBytes = await _deriveVaultSecretBytes(oldPwBytes);
+        await FuinCrypto.decryptLocalVaultBytes(currentDisk, oldSecretBytes);
 
         final plainMaps = await _session.unprotectEntries(
           _entries.map((e) => e.toMap()).toList(),
@@ -1321,8 +1745,11 @@ class FuinVaultController extends ChangeNotifier {
           'categories': _categories,
           'entries': plainMaps,
         });
-        final reEncrypted =
-            await FuinCrypto.encryptLocalVault(vaultJson, newPassword);
+        newSecretBytes = await _deriveVaultSecretBytes(newPwBytes);
+        final reEncrypted = await _encryptLocalVaultWithActiveFormat(
+          vaultJson,
+          newSecretBytes,
+        );
         await _storage.saveVault(reEncrypted);
         await _storage.saveVaultBackup(reEncrypted);
 
@@ -1346,6 +1773,10 @@ class FuinVaultController extends ChangeNotifier {
       } catch (_) {
         return null;
       } finally {
+        FuinCrypto.zeroize(oldPwBytes);
+        FuinCrypto.zeroize(newPwBytes);
+        FuinCrypto.zeroize(oldSecretBytes);
+        FuinCrypto.zeroize(newSecretBytes);
         _busy = false;
         notifyListeners();
       }
@@ -1373,6 +1804,166 @@ class FuinVaultController extends ChangeNotifier {
     return ok;
   }
 
+  /// Enables `.keyx` 2FA on the active vault. Verifies `currentPassword`
+  /// against disk, re-encrypts atomically with `Master Password + .keyx`,
+  /// persists non-secret hash hint, and wipes/blocks biometric unlock.
+  Future<String> enableVaultKeyfile({
+    required String currentPassword,
+    required Uint8List keyfileBytes,
+    required String hashHint,
+  }) {
+    return _runCriticalOp(() async {
+      if (!_session.isSessionActive || _busy) return 'busy';
+      if (_keyfileEnabled) return 'already_enabled';
+      if (keyfileBytes.length != 32 ||
+          !KeyfileService.isValidHashHint(hashHint)) {
+        return 'invalid_keyfile';
+      }
+      if (!await verifyCurrentPassword(currentPassword)) {
+        return 'wrong_password';
+      }
+
+      _busy = true;
+      notifyListeners();
+      Uint8List? pwBytes;
+      Uint8List? combinedSecret;
+      try {
+        final onDisk = await _storage.loadVault();
+        if (onDisk == null || onDisk.isEmpty) return 'no_vault';
+        pwBytes = Uint8List.fromList(utf8.encode(currentPassword));
+        await FuinCrypto.decryptLocalVaultBytes(onDisk, pwBytes);
+
+        final plainMaps = await _session.unprotectEntries(
+          _entries.map((e) => e.toMap()).toList(),
+        );
+        final vaultJson = jsonEncode(<String, dynamic>{
+          'type': 'fuin/vault',
+          'categories': _categories,
+          'entries': plainMaps,
+        });
+        combinedSecret = await KeyfileService.combineMasterAndKeyfileBytes(
+          pwBytes,
+          keyfileBytes,
+        );
+        final encrypted = await _encryptLocalVaultWithActiveFormat(
+          vaultJson,
+          combinedSecret,
+          keyfileOverride: true,
+        );
+        await _storage.saveVault(encrypted);
+        try {
+          await _storage.saveKeyfileMeta(hashHint.toUpperCase());
+        } catch (metaErr) {
+          try {
+            await _storage.saveVault(onDisk);
+          } catch (_) {}
+          rethrow;
+        }
+        await _storage.saveVaultBackup(encrypted);
+
+        FuinCrypto.zeroize(_activeKeyfileBytes);
+        _activeKeyfileBytes = Uint8List.fromList(keyfileBytes);
+        _keyfileEnabled = true;
+        _keyfileHashHint = hashHint.toUpperCase();
+        clearPendingVaultKeyfile();
+
+        try {
+          await _biometricBridge.clearSecret();
+        } catch (_) {}
+        try {
+          await _secretStore.delete(_bioEnabledKey);
+          await _secretStore.delete(_bioSecretKey);
+        } catch (_) {}
+        _biometricEnabled = false;
+        _biometricSecurityLevel = 'none';
+        _biometricRebootRequired = false;
+        return 'ok';
+      } catch (_) {
+        return 'error';
+      } finally {
+        FuinCrypto.zeroize(pwBytes);
+        FuinCrypto.zeroize(combinedSecret);
+        _busy = false;
+        notifyListeners();
+      }
+    });
+  }
+
+  /// Disables `.keyx` 2FA on the active vault, re-encrypting back to
+  /// master password only and removing `fuin_keyfile_meta.json`.
+  Future<String> disableVaultKeyfile({
+    required String currentPassword,
+  }) {
+    return _runCriticalOp(() async {
+      if (!_session.isSessionActive || _busy) return 'busy';
+      if (!_keyfileEnabled) return 'not_enabled';
+      final activeKf = _activeKeyfileBytes;
+      if (activeKf == null || activeKf.length != 32) {
+        return 'keyfile_required';
+      }
+      if (!await verifyCurrentPassword(currentPassword)) {
+        return 'wrong_password';
+      }
+
+      _busy = true;
+      notifyListeners();
+      Uint8List? pwBytes;
+      Uint8List? combinedSecret;
+      try {
+        final onDisk = await _storage.loadVault();
+        if (onDisk == null || onDisk.isEmpty) return 'no_vault';
+        pwBytes = Uint8List.fromList(utf8.encode(currentPassword));
+        combinedSecret = await KeyfileService.combineMasterAndKeyfileBytes(
+          pwBytes,
+          activeKf,
+        );
+        await FuinCrypto.decryptLocalVaultBytes(onDisk, combinedSecret);
+
+        final plainMaps = await _session.unprotectEntries(
+          _entries.map((e) => e.toMap()).toList(),
+        );
+        final vaultJson = jsonEncode(<String, dynamic>{
+          'type': 'fuin/vault',
+          'categories': _categories,
+          'entries': plainMaps,
+        });
+        final encrypted = await _encryptLocalVaultWithActiveFormat(
+          vaultJson,
+          pwBytes,
+          keyfileOverride: false,
+        );
+        final prevHint = _keyfileHashHint;
+        await _storage.saveVault(encrypted);
+        try {
+          await _storage.removeKeyfileMeta();
+        } catch (metaErr) {
+          try {
+            await _storage.saveVault(onDisk);
+          } catch (_) {}
+          if (prevHint != null && prevHint.isNotEmpty) {
+            try {
+              await _storage.saveKeyfileMeta(prevHint);
+            } catch (_) {}
+          }
+          rethrow;
+        }
+        await _storage.saveVaultBackup(encrypted);
+
+        _clearAllKeyfileMemory();
+        _keyfileEnabled = false;
+        _keyfileHashHint = null;
+        return 'ok';
+      } catch (_) {
+        return 'error';
+      } finally {
+        FuinCrypto.zeroize(pwBytes);
+        FuinCrypto.zeroize(combinedSecret);
+        _busy = false;
+        notifyListeners();
+      }
+    });
+  }
+
   Future<void> wipeVault() async {
     await _storage.clearVault();
     await _lanSync.clearPairingInfo();
@@ -1382,6 +1973,9 @@ class FuinVaultController extends ChangeNotifier {
       await _secretStore.delete(_bioEnabledKey);
       await _secretStore.delete(_bioSecretKey);
     } catch (_) {}
+    _clearAllKeyfileMemory();
+    _keyfileEnabled = false;
+    _keyfileHashHint = null;
     _biometricEnabled = false;
     _biometricSecurityLevel = 'none';
     _biometricRebootRequired = false;
@@ -1403,6 +1997,7 @@ class FuinVaultController extends ChangeNotifier {
     _lockoutTimer?.cancel();
     _pendingDeferredLock = false;
     _clearMasterPassword();
+    _clearAllKeyfileMemory();
     _session.clearSessionKey();
     _clipboard.dispose();
     super.dispose();

@@ -8,6 +8,7 @@ import 'package:cryptography/cryptography.dart';
 import '../crypto/fuin_argon2.dart';
 import '../crypto/fuin_crypto.dart';
 import '../models/vault_entry.dart';
+import 'attachment_service.dart';
 
 class KdbxException implements Exception {
   const KdbxException(this.message, {this.code = 'kdbx_error'});
@@ -17,6 +18,59 @@ class KdbxException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class _BinaryCollector {
+  final List<Uint8List> buffers = <Uint8List>[];
+  final Map<String, int> _hashToIdx = <String, int>{};
+  int _totalBytes = 0;
+
+  Future<int?> register(VaultAttachment att) async {
+    final dataRaw = att.data;
+    if (dataRaw is! String) return null;
+    final cleanB64 = dataRaw.replaceAll(RegExp(r'\s+'), '');
+    final decodedLen = AttachmentService.decodedBase64ByteLength(cleanB64);
+    if (decodedLen <= 0 || decodedLen > AttachmentService.maxAttachmentBytes) {
+      return null;
+    }
+    Uint8List raw;
+    try {
+      raw = Uint8List.fromList(base64Decode(cleanB64));
+    } catch (_) {
+      return null;
+    }
+    if (raw.isEmpty || raw.length > AttachmentService.maxAttachmentBytes) {
+      FuinCrypto.zeroize(raw);
+      return null;
+    }
+    final digest = await FuinCrypto.sha256Bytes(raw);
+    String sha;
+    try {
+      sha = FuinCrypto.bytesToHex(digest);
+    } finally {
+      FuinCrypto.zeroize(digest);
+    }
+    if (_hashToIdx.containsKey(sha)) {
+      FuinCrypto.zeroize(raw);
+      return _hashToIdx[sha];
+    }
+    if (_totalBytes + raw.length > AttachmentService.maxVaultAttachmentBytes) {
+      FuinCrypto.zeroize(raw);
+      return null;
+    }
+    final idx = buffers.length;
+    buffers.add(raw);
+    _hashToIdx[sha] = idx;
+    _totalBytes += raw.length;
+    return idx;
+  }
+
+  void zeroAll() {
+    for (final b in buffers) {
+      FuinCrypto.zeroize(b);
+    }
+    buffers.clear();
+  }
 }
 
 class _XmlNode {
@@ -144,6 +198,7 @@ class KdbxService {
   static const int _innerEnd = 0;
   static const int _innerStreamId = 1;
   static const int _innerStreamKey = 2;
+  static const int _innerBinary = 3;
 
   static const int _vdEnd = 0x00;
   static const int _vdUint32 = 0x04;
@@ -912,12 +967,58 @@ class KdbxService {
     );
   }
 
-  static void _collectEntriesFromGroup(
+  static Future<List<VaultAttachment>> _parseEntryBinaries(
+    _XmlNode entryNode,
+    List<Uint8List?> innerBinaries,
+    List<int> importedBytesBox,
+  ) async {
+    if (innerBinaries.isEmpty) return const <VaultAttachment>[];
+    final out = <VaultAttachment>[];
+    final seenRefs = <int>{};
+    for (final child in entryNode.children) {
+      if (child.tag != 'Binary') continue;
+      if (out.length >= AttachmentService.maxAttachmentsPerEntry) break;
+      final keyName = _childText(child, 'Key').trim();
+      final valNode = _childNode(child, 'Value');
+      if (valNode == null) continue;
+      final refRaw = (valNode.attrs['Ref'] ?? '').trim();
+      final refIdx = int.tryParse(refRaw);
+      if (refIdx == null || refIdx < 0 || refIdx >= innerBinaries.length) {
+        continue;
+      }
+      if (seenRefs.contains(refIdx)) continue;
+      final bin = innerBinaries[refIdx];
+      if (bin == null ||
+          bin.isEmpty ||
+          bin.length > AttachmentService.maxAttachmentBytes) {
+        continue;
+      }
+      if (importedBytesBox[0] + bin.length >
+          AttachmentService.maxVaultAttachmentBytes) {
+        continue;
+      }
+      try {
+        out.add(
+          await AttachmentService.buildFromBytes(
+            keyName.isEmpty ? 'attachment.bin' : keyName,
+            bin,
+          ),
+        );
+        seenRefs.add(refIdx);
+        importedBytesBox[0] += bin.length;
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  static Future<void> _collectEntriesFromGroup(
     _XmlNode groupNode,
     List<String> pathParts,
     String recycleBinHex,
     List<VaultEntry> out,
-  ) {
+    List<Uint8List?> innerBinaries,
+    List<int> importedBytesBox,
+  ) async {
     var gHex = '';
     final uuidRaw = _childText(groupNode, 'UUID').trim();
     if (uuidRaw.isNotEmpty) {
@@ -934,7 +1035,15 @@ class KdbxService {
 
     for (final child in groupNode.children) {
       if (child.tag == 'Entry') {
-        final e = _parseEntryNode(child, category.isNotEmpty ? category : 'Diğer');
+        var e = _parseEntryNode(child, category.isNotEmpty ? category : 'Diğer');
+        final parsedAtts = await _parseEntryBinaries(
+          child,
+          innerBinaries,
+          importedBytesBox,
+        );
+        if (parsedAtts.isNotEmpty) {
+          e = e.copyWith(attachments: parsedAtts);
+        }
         final hasData = e.site.isNotEmpty ||
             e.username.isNotEmpty ||
             (e.password?.toString().isNotEmpty == true) ||
@@ -943,26 +1052,78 @@ class KdbxService {
             e.cardNumber.isNotEmpty ||
             e.secureNote.isNotEmpty ||
             e.sshPublicKey.isNotEmpty ||
-            e.sshPrivateKey.isNotEmpty;
+            e.sshPrivateKey.isNotEmpty ||
+            parsedAtts.isNotEmpty;
         if (hasData) out.add(e);
       } else if (child.tag == 'Group') {
-        _collectEntriesFromGroup(child, nextPath, recycleBinHex, out);
+        await _collectEntriesFromGroup(
+          child,
+          nextPath,
+          recycleBinHex,
+          out,
+          innerBinaries,
+          importedBytesBox,
+        );
       }
+    }
+  }
+
+  static Future<Uint8List> _computeCompositeKey(
+    String password,
+    Uint8List? keyFileBytes,
+  ) async {
+    final hasPassword = password.isNotEmpty;
+    final hasKeyFile = keyFileBytes != null && keyFileBytes.length == 32;
+    if (!hasPassword && !hasKeyFile) {
+      throw const KdbxException(
+        'KDBX için parola veya 32 baytlık anahtar dosyası gereklidir.',
+      );
+    }
+    if (password.length > 1024) {
+      throw const KdbxException('Geçersiz KDBX parolası.');
+    }
+
+    Uint8List? pwBuf;
+    Uint8List? pwSha;
+    Uint8List? combined;
+    try {
+      if (hasPassword && hasKeyFile) {
+        pwBuf = Uint8List.fromList(utf8.encode(password));
+        pwSha = await FuinCrypto.sha256Bytes(pwBuf);
+        combined = Uint8List(pwSha.length + keyFileBytes.length);
+        combined.setRange(0, pwSha.length, pwSha);
+        combined.setRange(pwSha.length, combined.length, keyFileBytes);
+        return await FuinCrypto.sha256Bytes(combined);
+      }
+      if (hasPassword) {
+        pwBuf = Uint8List.fromList(utf8.encode(password));
+        pwSha = await FuinCrypto.sha256Bytes(pwBuf);
+        return await FuinCrypto.sha256Bytes(pwSha);
+      }
+      return await FuinCrypto.sha256Bytes(keyFileBytes!);
+    } finally {
+      FuinCrypto.zeroize(pwBuf);
+      FuinCrypto.zeroize(pwSha);
+      FuinCrypto.zeroize(combined);
     }
   }
 
   /// Decrypts and parses a KDBX 4.0 `.kdbx` file into plaintext `VaultEntry` objects.
   static Future<List<VaultEntry>> importKdbx4(
     Uint8List buf,
-    String password,
-  ) async {
+    String password, {
+    Uint8List? keyFileBytes,
+  }) async {
     if (buf.length < 16) {
       throw const KdbxException('Geçersiz KDBX dosyası.');
     }
     if (buf.length > _maxKdbxBytes) {
       throw const KdbxException('KDBX dosyası 20 MB sınırını aşıyor.');
     }
-    if (password.isEmpty || password.length > 1024) {
+    if (keyFileBytes != null && keyFileBytes.length != 32) {
+      throw const KdbxException('Geçersiz anahtar dosyası boyutu.');
+    }
+    if ((password.isEmpty && keyFileBytes == null) || password.length > 1024) {
       throw const KdbxException('Geçersiz KDBX parolası.');
     }
 
@@ -1037,7 +1198,6 @@ class KdbxService {
       throw const KdbxException('Desteklenmeyen KDBX sıkıştırma bayrağı.');
     }
 
-    Uint8List? pwBuf;
     Uint8List? compositeKey;
     Uint8List? transformedKey;
     Uint8List? masterKey;
@@ -1049,10 +1209,7 @@ class KdbxService {
     _InnerRandomStream? innerStream;
 
     try {
-      pwBuf = Uint8List.fromList(utf8.encode(password));
-      final pwSha = await FuinCrypto.sha256Bytes(pwBuf);
-      compositeKey = await FuinCrypto.sha256Bytes(pwSha);
-      FuinCrypto.zeroize(pwSha);
+      compositeKey = await _computeCompositeKey(password, keyFileBytes);
 
       transformedKey = await _deriveTransformedKey(compositeKey, kdfParams);
       masterKey = await FuinCrypto.sha256Bytes(
@@ -1148,6 +1305,8 @@ class KdbxService {
 
       var innerOff = 0;
       var streamId = _InnerRandomStream.streamNone;
+      final innerBinaries = <Uint8List?>[];
+      var totalInnerBinaryBytes = 0;
       final innerBd = ByteData.sublistView(plainData);
       while (true) {
         if (innerOff + 5 > plainData.length) {
@@ -1167,6 +1326,20 @@ class KdbxService {
           streamId = ByteData.sublistView(iData).getUint32(0, Endian.little);
         } else if (iType == _innerStreamKey) {
           streamKey = iData;
+        } else if (iType == _innerBinary) {
+          if (iSize > 1) {
+            final binLen = iSize - 1;
+            if (binLen <= AttachmentService.maxAttachmentBytes &&
+                totalInnerBinaryBytes + binLen <=
+                    AttachmentService.maxVaultAttachmentBytes) {
+              innerBinaries.add(Uint8List.fromList(iData.sublist(1)));
+              totalInnerBinaryBytes += binLen;
+            } else {
+              innerBinaries.add(null);
+            }
+          } else {
+            innerBinaries.add(null);
+          }
         }
       }
 
@@ -1186,12 +1359,24 @@ class KdbxService {
 
       final topGroup = _childNode(_childNode(docEl, 'Root'), 'Group');
       final out = <VaultEntry>[];
-      if (topGroup != null) {
-        _collectEntriesFromGroup(topGroup, const <String>[], recycleHex, out);
+      try {
+        if (topGroup != null) {
+          await _collectEntriesFromGroup(
+            topGroup,
+            const <String>[],
+            recycleHex,
+            out,
+            innerBinaries,
+            <int>[0],
+          );
+        }
+      } finally {
+        for (final b in innerBinaries) {
+          FuinCrypto.zeroize(b);
+        }
       }
       return out;
     } finally {
-      FuinCrypto.zeroize(pwBuf);
       FuinCrypto.zeroize(compositeKey);
       FuinCrypto.zeroize(transformedKey);
       FuinCrypto.zeroize(masterKey);
@@ -1227,10 +1412,11 @@ class KdbxService {
     return '$indent<String><Key>$safeKey</Key><Value>${_escapeXml(value)}</Value></String>\n';
   }
 
-  static String _renderEntryXml(
+  static Future<String> _renderEntryXml(
     VaultEntry e,
-    _InnerRandomStream innerStream,
-  ) {
+    _InnerRandomStream innerStream, {
+    required _BinaryCollector binaryCollector,
+  }) async {
     final uuidB64 = base64Encode(FuinCrypto.randomBytes(16));
     final created = e.created > 0 ? e.created : DateTime.now().millisecondsSinceEpoch;
     final updated = e.updatedAt > 0
@@ -1349,15 +1535,26 @@ class KdbxService {
       );
     }
 
+    for (final att in e.attachments.take(AttachmentService.maxAttachmentsPerEntry)) {
+      final ref = await binaryCollector.register(att);
+      if (ref != null) {
+        final safeKey = AttachmentService.sanitizeName(att.name);
+        sb.writeln(
+          '        <Binary><Key>${_escapeXml(safeKey)}</Key><Value Ref="$ref" /></Binary>',
+        );
+      }
+    }
+
     sb.writeln('      </Entry>');
     return sb.toString();
   }
 
-  static String _buildKdbxXml(
+  static Future<String> _buildKdbxXml(
     List<VaultEntry> entries,
     _InnerRandomStream innerStream,
     String dbName,
-  ) {
+    _BinaryCollector binaryCollector,
+  ) async {
     final grouped = <String, List<VaultEntry>>{};
     final rootEntries = <VaultEntry>[];
 
@@ -1397,19 +1594,31 @@ class KdbxService {
       ..writeln('      <IconID>48</IconID>');
 
     for (final e in rootEntries) {
-      sb.write(_renderEntryXml(e, innerStream));
+      sb.write(
+        await _renderEntryXml(
+          e,
+          innerStream,
+          binaryCollector: binaryCollector,
+        ),
+      );
     }
-    grouped.forEach((String catName, List<VaultEntry> list) {
+    for (final kv in grouped.entries) {
       final grpUuid = base64Encode(FuinCrypto.randomBytes(16));
       sb
         ..writeln('      <Group>')
         ..writeln('        <UUID>$grpUuid</UUID>')
-        ..writeln('        <Name>${_escapeXml(catName)}</Name>');
-      for (final e in list) {
-        sb.write(_renderEntryXml(e, innerStream));
+        ..writeln('        <Name>${_escapeXml(kv.key)}</Name>');
+      for (final e in kv.value) {
+        sb.write(
+          await _renderEntryXml(
+            e,
+            innerStream,
+            binaryCollector: binaryCollector,
+          ),
+        );
       }
       sb.writeln('      </Group>');
-    });
+    }
 
     sb
       ..writeln('    </Group>')
@@ -1423,12 +1632,16 @@ class KdbxService {
   static Future<Uint8List> exportKdbx4(
     List<VaultEntry> entries,
     String password, {
+    Uint8List? keyFileBytes,
     String dbName = 'Fuin Vault',
     int memoryBytes = 64 * 1024 * 1024,
     int iterations = 3,
     int parallelism = 1,
   }) async {
-    if (password.isEmpty || password.length > 1024) {
+    if (keyFileBytes != null && keyFileBytes.length != 32) {
+      throw const KdbxException('Geçersiz anahtar dosyası boyutu.');
+    }
+    if ((password.isEmpty && keyFileBytes == null) || password.length > 1024) {
       throw const KdbxException('Geçersiz KDBX parolası.');
     }
 
@@ -1466,7 +1679,6 @@ class KdbxService {
           ))
         .takeBytes();
 
-    Uint8List? pwBuf;
     Uint8List? compositeKey;
     Uint8List? transformedKey;
     Uint8List? masterKey;
@@ -1475,10 +1687,7 @@ class KdbxService {
     _InnerRandomStream? innerStream;
 
     try {
-      pwBuf = Uint8List.fromList(utf8.encode(password));
-      final pwSha = await FuinCrypto.sha256Bytes(pwBuf);
-      compositeKey = await FuinCrypto.sha256Bytes(pwSha);
-      FuinCrypto.zeroize(pwSha);
+      compositeKey = await _computeCompositeKey(password, keyFileBytes);
 
       transformedKey = await FuinArgon2.deriveKeyRaw(
         compositeKey,
@@ -1510,14 +1719,28 @@ class KdbxService {
         _InnerRandomStream.streamChacha20,
         innerStreamKey,
       );
-      final xmlBytes =
-          utf8.encode(_buildKdbxXml(entries, innerStream, dbName));
-
-      final innerHeader = (BytesBuilder(copy: false)
-            ..add(_tlv(_innerStreamId, _u32le(_InnerRandomStream.streamChacha20)))
-            ..add(_tlv(_innerStreamKey, innerStreamKey))
-            ..add(_tlv(_innerEnd, Uint8List(0))))
-          .takeBytes();
+      final binaryCollector = _BinaryCollector();
+      late final List<int> xmlBytes;
+      late final Uint8List innerHeader;
+      try {
+        xmlBytes = utf8.encode(
+          await _buildKdbxXml(entries, innerStream, dbName, binaryCollector),
+        );
+        final innerBuilder = BytesBuilder(copy: false)
+          ..add(_tlv(_innerStreamId, _u32le(_InnerRandomStream.streamChacha20)))
+          ..add(_tlv(_innerStreamKey, innerStreamKey));
+        for (final bin in binaryCollector.buffers) {
+          final flagged = Uint8List(bin.length + 1);
+          flagged[0] = 0x01;
+          flagged.setRange(1, flagged.length, bin);
+          innerBuilder.add(_tlv(_innerBinary, flagged));
+          FuinCrypto.zeroize(flagged);
+        }
+        innerBuilder.add(_tlv(_innerEnd, Uint8List(0)));
+        innerHeader = innerBuilder.takeBytes();
+      } finally {
+        binaryCollector.zeroAll();
+      }
 
       final rawPayload = <int>[...innerHeader, ...xmlBytes];
       final compressedPayload = Uint8List.fromList(gzip.encode(rawPayload));
@@ -1561,7 +1784,6 @@ class KdbxService {
 
       return out.takeBytes();
     } finally {
-      FuinCrypto.zeroize(pwBuf);
       FuinCrypto.zeroize(innerStreamKey);
       FuinCrypto.zeroize(compositeKey);
       FuinCrypto.zeroize(transformedKey);
