@@ -1,3 +1,5 @@
+import '../services/attachment_service.dart';
+
 class VaultCustomField {
   const VaultCustomField({
     required this.label,
@@ -82,6 +84,7 @@ class VaultEntry {
     this.passkeySignCount = 0,
     this.tags = const <String>[],
     this.customFields = const <VaultCustomField>[],
+    this.attachments = const <VaultAttachment>[],
     this.history = const <VaultPasswordHistoryItem>[],
     this.extra = const <String, dynamic>{},
   });
@@ -123,6 +126,7 @@ class VaultEntry {
       'passkeySignCount',
       'tags',
       'customFields',
+      'attachments',
       'history',
     };
 
@@ -145,6 +149,15 @@ class VaultEntry {
             .map((m) => VaultCustomField.fromJson(Map<String, dynamic>.from(m)))
             .toList()
         : const <VaultCustomField>[];
+
+    final rawAtt = raw['attachments'];
+    final attachments = rawAtt is List
+        ? rawAtt
+            .whereType<Map>()
+            .take(AttachmentService.maxAttachmentsPerEntry)
+            .map((m) => VaultAttachment.fromJson(Map<String, dynamic>.from(m)))
+            .toList()
+        : const <VaultAttachment>[];
 
     final rawHistory = raw['history'];
     final history = rawHistory is List
@@ -197,6 +210,7 @@ class VaultEntry {
       passkeySignCount: (raw['passkeySignCount'] as num?)?.toInt() ?? 0,
       tags: tags,
       customFields: customFields,
+      attachments: attachments,
       history: history,
       extra: extra,
     );
@@ -236,6 +250,7 @@ class VaultEntry {
   final int passkeySignCount;
   final List<String> tags;
   final List<VaultCustomField> customFields;
+  final List<VaultAttachment> attachments;
   final List<VaultPasswordHistoryItem> history;
   final Map<String, dynamic> extra;
 
@@ -291,6 +306,8 @@ class VaultEntry {
       if (tags.isNotEmpty) 'tags': tags,
       if (customFields.isNotEmpty)
         'customFields': customFields.map((e) => e.toJson()).toList(),
+      if (attachments.isNotEmpty)
+        'attachments': attachments.map((e) => e.toJson()).toList(),
       'history': history.map((e) => e.toJson()).toList(),
     });
     return map;
@@ -332,6 +349,7 @@ class VaultEntry {
     int? passkeySignCount,
     List<String>? tags,
     List<VaultCustomField>? customFields,
+    List<VaultAttachment>? attachments,
     List<VaultPasswordHistoryItem>? history,
     Map<String, dynamic>? extra,
   }) {
@@ -370,6 +388,7 @@ class VaultEntry {
       passkeySignCount: passkeySignCount ?? this.passkeySignCount,
       tags: tags ?? this.tags,
       customFields: customFields ?? this.customFields,
+      attachments: attachments ?? this.attachments,
       history: history ?? this.history,
       extra: extra ?? this.extra,
     );

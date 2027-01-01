@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../crypto/fuin_crypto.dart';
 import '../../i18n/fuin_i18n.dart';
 import '../../models/vault_entry.dart';
 import '../../motion/fuin_motion.dart';
+import '../../services/attachment_service.dart';
 import '../../services/card_formatter.dart';
 import '../../services/category_helper.dart';
 import '../../services/native_bridge.dart';
@@ -100,6 +102,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
   final _sshFpCtrl = TextEditingController();
 
   final List<_EditableCustomField> _customFields = <_EditableCustomField>[];
+  final List<VaultAttachment> _attachments = <VaultAttachment>[];
   final List<String> _decryptedHistory = <String>[];
   String _cardBrand = '';
 
@@ -180,6 +183,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
       _secureNoteCtrl.text = secNote;
       _sshPrivCtrl.text = sshPriv;
       _customFields.addAll(cfWidgets);
+      _attachments.addAll(e.attachments);
       _decryptedHistory.addAll(hist);
     });
   }
@@ -205,7 +209,63 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
     for (final cf in _customFields) {
       cf.dispose();
     }
+    _attachments.clear();
     super.dispose();
+  }
+
+  int _currentVaultAttachmentBytes() {
+    final excludeId = widget.entry?.id;
+    final other = AttachmentService.computeVaultAttachmentBytes(
+      widget.controller.entries.map((e) => e.toMap()),
+      excludeEntryId: (excludeId != null && excludeId.isNotEmpty)
+          ? excludeId
+          : null,
+    );
+    final mine = _attachments.fold<int>(0, (sum, a) => sum + a.size);
+    return other + mine;
+  }
+
+  Future<void> _pickAndAddAttachment() async {
+    final t = widget.i18n.t;
+    if (_attachments.length >= AttachmentService.maxAttachmentsPerEntry) {
+      FuinToastHost.show(context, t('attMaxPerEntryErr'));
+      return;
+    }
+    final picked = await FuinNativeBridge.pickFile();
+    if (!mounted || picked == null) return;
+    final rawBytes = picked.resolvedBytes;
+    try {
+      if (rawBytes.isEmpty) {
+        FuinToastHost.show(context, t('attEmptyErr'));
+        return;
+      }
+      if (rawBytes.length > AttachmentService.maxAttachmentBytes) {
+        FuinToastHost.show(context, t('attTooLargeErr'));
+        return;
+      }
+      if (_currentVaultAttachmentBytes() + rawBytes.length >
+          AttachmentService.maxVaultAttachmentBytes) {
+        FuinToastHost.show(context, t('attVaultQuotaErr'));
+        return;
+      }
+      final att = await AttachmentService.buildFromBytes(picked.name, rawBytes);
+      final protectedAtt = await widget.controller.protectAttachment(att);
+      if (!mounted) return;
+      setState(() => _attachments.add(protectedAtt));
+    } on AttachmentException catch (e) {
+      if (!mounted) return;
+      final msg = switch (e.code) {
+        'too_large' => t('attTooLargeErr'),
+        'empty' => t('attEmptyErr'),
+        _ => t('attPickFailedToast'),
+      };
+      FuinToastHost.show(context, msg);
+    } catch (_) {
+      if (!mounted) return;
+      FuinToastHost.show(context, t('attPickFailedToast'));
+    } finally {
+      FuinCrypto.zeroize(rawBytes);
+    }
   }
 
   Future<void> _save() async {
@@ -278,6 +338,7 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
       sshFingerprint: _entryType == 'ssh_key' ? _sshFpCtrl.text.trim() : '',
       tags: tags,
       customFields: cfList,
+      attachments: List<VaultAttachment>.from(_attachments),
       history: existing?.history ?? const <VaultPasswordHistoryItem>[],
       extra: existing?.extra ?? const <String, dynamic>{},
     );
@@ -731,6 +792,106 @@ class _EntryEditSheetBodyState extends State<_EntryEditSheetBody> {
                         hintText: t('cfValuePh'),
                         hintStyle: TextStyle(color: colors.placeholder),
                         border: InputBorder.none,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            // Encrypted File Attachments (512 KB/file, max 5/entry, 8 MB/vault)
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        widget.i18n.upper('fieldAttachments'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.5,
+                          color: colors.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        t('attQuotaLabel', <String, String>{
+                          'used': AttachmentService.formatSize(
+                            _currentVaultAttachmentBytes(),
+                          ),
+                        }),
+                        style: FuinTypography.mono(
+                          fontSize: 10.5,
+                          color: colors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: _attachments.length >=
+                          AttachmentService.maxAttachmentsPerEntry
+                      ? null
+                      : _pickAndAddAttachment,
+                  icon: Icon(Icons.attach_file, size: 15, color: colors.accent),
+                  label: Text(
+                    t('btnAddAttachment'),
+                    style: TextStyle(fontSize: 12, color: colors.accent),
+                  ),
+                ),
+              ],
+            ),
+            for (var i = 0; i < _attachments.length; i++)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colors.paper,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.insert_drive_file_outlined,
+                      size: 16,
+                      color: colors.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            _attachments[i].name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: colors.text, fontSize: 13),
+                          ),
+                          Text(
+                            AttachmentService.formatSize(_attachments[i].size),
+                            style: FuinTypography.mono(
+                              fontSize: 11,
+                              color: colors.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: t('btnDelete'),
+                      onPressed: () =>
+                          setState(() => _attachments.removeAt(i)),
+                      icon: Icon(
+                        Icons.delete_outline,
+                        size: 16,
+                        color: colors.red,
                       ),
                     ),
                   ],

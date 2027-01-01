@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 import 'fuin_argon2.dart';
+import 'vault_format_v2.dart';
 
 class FuinBackupEnvelope {
   const FuinBackupEnvelope({required this.ciphertext, this.kdf});
@@ -21,7 +22,7 @@ class FuinCrypto {
   static const int tagBytes = 16;
   static const int headerBytes = saltBytes + ivBytes + tagBytes; // 60 bytes
   static const String mobileKdfId = 'argon2id-64m-3t-1p';
-  static const int maxLocalVaultB64Length = 13981013;
+  static const int maxLocalVaultB64Length = 26843545;
   static const int maxBackupB64Length = 26843545;
 
   static final Random _secureRandom = Random.secure();
@@ -205,6 +206,9 @@ class FuinCrypto {
     String b64Packet,
     Uint8List passwordBytes,
   ) {
+    if (VaultFormatV2.isVaultV2Envelope(b64Packet)) {
+      return VaultFormatV2.decryptEnvelopeBytes(b64Packet, passwordBytes);
+    }
     if (b64Packet.length > maxLocalVaultB64Length) {
       throw const FormatException('Invalid local vault packet size');
     }
@@ -216,6 +220,11 @@ class FuinCrypto {
   }
 
   static Future<String> decryptLocalVault(String b64Packet, String password) {
+    if (VaultFormatV2.isVaultV2Envelope(b64Packet)) {
+      final pwdBytes = Uint8List.fromList(utf8.encode(password));
+      return VaultFormatV2.decryptEnvelopeBytes(b64Packet, pwdBytes)
+          .whenComplete(() => zeroize(pwdBytes));
+    }
     if (b64Packet.length > maxLocalVaultB64Length) {
       throw const FormatException('Invalid local vault packet size');
     }
@@ -288,13 +297,30 @@ class FuinCrypto {
     String rawOrCiphertext,
     String password, {
     String? knownKdf,
-  }) {
+  }) async {
+    final trimmed = rawOrCiphertext.trim();
+    if (VaultFormatV2.isVaultV2Envelope(trimmed)) {
+      final pwdBytes = Uint8List.fromList(utf8.encode(password));
+      try {
+        return await VaultFormatV2.decryptEnvelopeBytes(trimmed, pwdBytes);
+      } finally {
+        zeroize(pwdBytes);
+      }
+    }
     var ciphertext = rawOrCiphertext;
     var kdf = knownKdf;
-    if (kdf == null && rawOrCiphertext.trimLeft().startsWith('{')) {
+    if (kdf == null && trimmed.startsWith('{')) {
       final extracted = extractFuinBackupEnvelope(rawOrCiphertext);
       ciphertext = extracted.ciphertext;
       kdf = extracted.kdf;
+      if (VaultFormatV2.isVaultV2Envelope(ciphertext)) {
+        final pwdBytes = Uint8List.fromList(utf8.encode(password));
+        try {
+          return await VaultFormatV2.decryptEnvelopeBytes(ciphertext, pwdBytes);
+        } finally {
+          zeroize(pwdBytes);
+        }
+      }
     }
     final params = kdf == mobileKdfId
         ? FuinArgon2Params.mobileLocal

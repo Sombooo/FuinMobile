@@ -3,6 +3,7 @@ package com.sombooosteam.fuin
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -631,6 +632,10 @@ class MainActivity : FlutterFragmentActivity() {
                     res?.success(null)
                     return
                 }
+                if (!isSafeExternalContentUri(uri)) {
+                    res?.error("INVALID_URI", "Only external content:// URIs are allowed.", null)
+                    return
+                }
                 try {
                     val name = queryDisplayName(uri) ?: "import.txt"
                     val rawBytes = readLimitedBytes(uri)
@@ -653,6 +658,10 @@ class MainActivity : FlutterFragmentActivity() {
                     res?.success(false)
                     return
                 }
+                if (!isSafeExternalContentUri(uri)) {
+                    res?.error("INVALID_URI", "Only external content:// URIs are allowed.", null)
+                    return
+                }
                 try {
                     contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(payloadBytes ?: payload!!.toByteArray(StandardCharsets.UTF_8))
@@ -667,6 +676,20 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         }
+    }
+
+    private fun isSafeExternalContentUri(uri: Uri): Boolean {
+        if (!ContentResolver.SCHEME_CONTENT.equals(uri.scheme, ignoreCase = true)) {
+            return false
+        }
+        val authority = uri.authority?.trim().orEmpty()
+        if (authority.isEmpty()) return false
+        if (authority.equals(packageName, ignoreCase = true) ||
+            authority.startsWith("$packageName.", ignoreCase = true)
+        ) {
+            return false
+        }
+        return true
     }
 
     private fun queryDisplayName(uri: Uri): String? {

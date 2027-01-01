@@ -167,6 +167,12 @@ class VaultImporter {
           if (decoded['vaults'] is Map) {
             return 'proton_pass_json';
           }
+          if (decoded['accounts'] is List &&
+              (decoded['accounts'] as List).any(
+                (a) => a is Map && a['vaults'] is List,
+              )) {
+            return '1password_1pux_json';
+          }
           if (decoded['items'] is List || decoded['folders'] is List) {
             return 'bitwarden_json';
           }
@@ -189,8 +195,29 @@ class VaultImporter {
     if (headers.contains('grouping') && headers.contains('extra')) {
       return 'lastpass_csv';
     }
+    final has1pExtra = headers.contains('website') ||
+        headers.contains('one-time password') ||
+        headers.contains('favorite') ||
+        headers.contains('archived') ||
+        headers.contains('tags') ||
+        headers.contains('vault') ||
+        headers.contains('type') ||
+        headers.contains('category');
+    if (!has1pExtra &&
+        (headers.contains('title') || headers.contains('başlık') || headers.contains('baslik')) &&
+        headers.contains('url') &&
+        (headers.contains('username') || headers.contains('kullanıcı adı') || headers.contains('kullanici adi')) &&
+        (headers.contains('password') || headers.contains('parola') || headers.contains('şifre') || headers.contains('sifre')) &&
+        (headers.contains('notes') || headers.contains('note') || headers.contains('notlar') || headers.contains('not') || headers.contains('otpauth'))) {
+      return 'apple_passwords_csv';
+    }
     if (headers.contains('title') &&
-        (headers.contains('vault') || headers.contains('website'))) {
+        (headers.contains('vault') ||
+            headers.contains('website') ||
+            headers.contains('one-time password') ||
+            (headers.contains('url') &&
+                headers.contains('password') &&
+                has1pExtra))) {
       return '1password_csv';
     }
     if (headers.contains('url') &&
@@ -244,6 +271,11 @@ class VaultImporter {
     if (format == 'bitwarden_encrypted') {
       throw const VaultImportException(
         'Bitwarden şifreli JSON dışa aktarımı desteklenmiyor. Lütfen şifresiz (unencrypted) JSON veya CSV dışa aktarın.',
+      );
+    }
+    if (format == '1password_1pux_json') {
+      throw const VaultImportException(
+        '1Password .1pux export.data JSON için OnePuxImporter.parseExportData kullanın.',
       );
     }
     if (format == 'unknown') {
@@ -574,7 +606,7 @@ class VaultImporter {
       <String>['name', 'title', 'site', 'başlık', 'baslik', 'account'],
     );
     final idxUrl = colIndex(
-      <String>['url', 'login_uri', 'website', 'uri', 'web site'],
+      <String>['url', 'login_uri', 'website', 'uri', 'web site', 'web sitesi'],
     );
     final idxUser = colIndex(
       <String>[
@@ -587,9 +619,11 @@ class VaultImporter {
     );
     final idxEmail = colIndex(<String>['email', 'mail', 'e-posta']);
     final idxPass = colIndex(
-      <String>['password', 'login_password', 'pass', 'şifre', 'sifre'],
+      <String>['password', 'login_password', 'pass', 'parola', 'şifre', 'sifre'],
     );
-    final idxTotp = colIndex(<String>['login_totp', 'totp', 'otpauth']);
+    final idxTotp = colIndex(
+      <String>['login_totp', 'totp', 'otpauth', 'one-time password', 'otp'],
+    );
     final idxNotes = colIndex(
       <String>['note', 'notes', 'extra', 'not', 'notlar'],
     );

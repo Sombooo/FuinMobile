@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../crypto/fuin_crypto.dart';
 import '../../i18n/fuin_i18n.dart';
 import '../../models/vault_entry.dart';
 import '../../motion/fuin_motion.dart';
+import '../../services/attachment_service.dart';
 import '../../services/category_helper.dart';
+import '../../services/native_bridge.dart';
 import '../../services/totp_engine.dart';
 import '../../state/vault_controller.dart';
 import '../../theme/fuin_theme.dart';
@@ -243,6 +248,63 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
                 ],
               ),
             ],
+            if (entry.attachments.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 12),
+              _DetailBox(
+                children: <Widget>[
+                  for (final att in entry.attachments)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.attach_file,
+                            size: 16,
+                            color: colors.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  att.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: colors.text,
+                                  ),
+                                ),
+                                Text(
+                                  AttachmentService.formatSize(att.size),
+                                  style: FuinTypography.mono(
+                                    fontSize: 11,
+                                    color: colors.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _saveAttachment(att, t),
+                            child: Text(
+                              t('btnSaveAttachment'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: colors.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
             if (entry.tags.isNotEmpty) ...<Widget>[
               const SizedBox(height: 12),
               Wrap(
@@ -430,10 +492,13 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
                     foregroundColor: colors.bg,
                   ),
                   onPressed: () async {
-                    await widget.controller.restoreEntry(widget.entry.id);
-                    if (mounted) {
+                    final ok = await widget.controller.restoreEntry(widget.entry.id);
+                    if (!mounted) return;
+                    if (ok) {
                       FuinToastHost.show(context, t('toastRestored'));
                       widget.onClose();
+                    } else {
+                      FuinToastHost.show(context, t('attVaultQuotaErr'));
                     }
                   },
                   child: Text(t('btnRestoreEntry')),
@@ -759,6 +824,46 @@ class _EntryDetailSheetBodyState extends State<_EntryDetailSheetBody> {
         ],
       ),
     ];
+  }
+
+  Future<void> _saveAttachment(
+    VaultAttachment att,
+    String Function(String) t,
+  ) async {
+    Uint8List? rawBytes;
+    try {
+      final plainB64 = await widget.controller.revealSecret(att.data);
+      if (plainB64.isEmpty) {
+        if (mounted) FuinToastHost.show(context, t('attSaveFailedToast'));
+        return;
+      }
+      final cleanB64 = plainB64.replaceAll(RegExp(r'\s+'), '');
+      final decodedLen = AttachmentService.decodedBase64ByteLength(cleanB64);
+      if (decodedLen <= 0 ||
+          decodedLen > AttachmentService.maxAttachmentBytes) {
+        if (mounted) FuinToastHost.show(context, t('attSaveFailedToast'));
+        return;
+      }
+      rawBytes = Uint8List.fromList(base64Decode(cleanB64));
+      final hashOk =
+          await AttachmentService.verifySha256Hex(rawBytes, att.sha256);
+      if (!hashOk) {
+        if (mounted) FuinToastHost.show(context, t('attSaveFailedToast'));
+        return;
+      }
+      final saved = await FuinNativeBridge.saveExportBytes(
+        fileName: AttachmentService.sanitizeName(att.name),
+        bytes: rawBytes,
+      );
+      if (!mounted) return;
+      if (saved) {
+        FuinToastHost.show(context, t('attSavedToast'));
+      }
+    } catch (_) {
+      if (mounted) FuinToastHost.show(context, t('attSaveFailedToast'));
+    } finally {
+      FuinCrypto.zeroize(rawBytes);
+    }
   }
 
   Widget _buildCustomFieldRow(

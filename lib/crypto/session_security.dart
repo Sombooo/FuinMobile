@@ -226,6 +226,31 @@ class FuinSessionSecurity {
     return result;
   }
 
+  Future<List<Map<String, dynamic>>> _transformAttachments(
+    dynamic raw,
+    Future<dynamic> Function(dynamic) fn,
+  ) async {
+    if (raw is! List) return <Map<String, dynamic>>[];
+    final out = <Map<String, dynamic>>[];
+    for (final item in raw.take(5)) {
+      if (item is! Map) continue;
+      final dataRaw = item['data'];
+      if (dataRaw == null || dataRaw == '') continue;
+      final converted = await fn(dataRaw);
+      if (converted == null || converted == '') continue;
+      out.add(<String, dynamic>{
+        'id': (item['id'] ?? '').toString(),
+        'name': (item['name'] ?? 'attachment.bin').toString(),
+        'mime': (item['mime'] ?? 'application/octet-stream').toString(),
+        'size': (item['size'] as num?)?.toInt() ?? 0,
+        'sha256': (item['sha256'] ?? '').toString(),
+        'addedAt': (item['addedAt'] as num?)?.toInt() ?? 0,
+        'data': converted,
+      });
+    }
+    return out;
+  }
+
   Future<List<Map<String, dynamic>>> _transformEntries(
     List<Map<String, dynamic>> entries,
     Future<dynamic> Function(dynamic) fn,
@@ -248,6 +273,10 @@ class FuinSessionSecurity {
             hMap.addAll(
               await _transformRecordSecrets(hMap, fn, isHistory: true),
             );
+            if (hMap['attachments'] is List) {
+              hMap['attachments'] =
+                  await _transformAttachments(hMap['attachments'], fn);
+            }
             nextHistory.add(hMap);
           }
         }
@@ -262,6 +291,10 @@ class FuinSessionSecurity {
       if (entry['customFields'] is List) {
         copy['customFields'] =
             await _transformCustomFields(entry['customFields'], fn);
+      }
+      if (entry['attachments'] is List) {
+        copy['attachments'] =
+            await _transformAttachments(entry['attachments'], fn);
       }
 
       out.add(copy);
